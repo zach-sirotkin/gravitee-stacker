@@ -243,7 +243,7 @@ def config_dir() -> Path:
 def config_override_path(variant: str = "default", instance: str = "default") -> Path:
     """Editable docker-compose override holding this project's rendered gravitee_* values.
     When present it is auto-layered onto every compose call for the project (see compose_args)."""
-    return config_dir() / f"{project_for(variant, instance)}.override.yml"
+    return runner.override_path(project_for(variant, instance))
 
 
 def compose_args(variant: str = "default", instance: str = "default",

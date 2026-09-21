@@ -113,7 +113,7 @@ CONFIG_SERVICES = ("gateway", "management")
 def config_override_path(instance: str = "default") -> Path:
     """Editable docker-compose override holding this project's rendered gravitee_* values;
     auto-layered onto every compose call for the project when present (see compose_args)."""
-    return runner.config_dir() / f"{project_for(instance)}.override.yml"
+    return runner.override_path(project_for(instance))
 
 
 def compose_args(instance: str = "default", features=None) -> list[str]:

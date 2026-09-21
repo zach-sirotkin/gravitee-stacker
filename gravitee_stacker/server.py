@@ -23,6 +23,14 @@ from . import am, apim, gamma, plugins, quicksetup, runner
 
 mcp = FastMCP("gravitee-stacker")
 
+# One-shot: migrate any legacy flat config files into per-project subfolders on startup, so an
+# upgraded install keeps finding each stack's override (which auto-layers onto compose). Idempotent
+# and best-effort — never let a housekeeping hiccup stop the server from importing.
+try:
+    runner.migrate_config_layout()
+except Exception:
+    pass
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -564,16 +572,17 @@ def _config_yaml_refs(project: str, services) -> dict:
         if cat.returncode != 0 or not cat.stdout.strip():
             out[svc] = "could not read gravitee.yml"
             continue
-        ref = runner.config_dir() / f"{project}.{svc}.gravitee.yml"
+        ref = runner.gravitee_yaml_path(project, svc)
+        ref.parent.mkdir(parents=True, exist_ok=True)
         ref.write_text(cat.stdout)
         out[svc] = str(ref)
     return out
 
 
 def compose_snapshot_path(project: str):
-    """Where the auto-generated full-compose SNAPSHOT lives for a project. Named as a
-    snapshot (not `override`) so it reads as read-only next to the editable override file."""
-    return runner.config_dir() / f"{project}.compose-snapshot.yml"
+    """Where the auto-generated full-compose SNAPSHOT lives for a project (per-project subfolder).
+    Named `compose-snapshot` (not `override`) so it reads as read-only next to the editable one."""
+    return runner.compose_snapshot_path(project)
 
 
 def _write_compose_snapshot(project: str, compose_fn) -> "str | None":
@@ -598,12 +607,13 @@ def _write_compose_snapshot(project: str, compose_fn) -> "str | None":
         f"# This is a frozen picture of the fully-rendered compose, NOT the config source.\n"
         f"# DO NOT EDIT: it is rewritten on every up and on config apply/reset (your edits\n"
         f"#   would be clobbered) and DELETED on down. If it exists it matches the live stack.\n"
-        f"# To CHANGE config, edit the editable diff instead: {project}.override.yml\n"
+        f"# To CHANGE config, edit the editable diff sitting next to this file: override.yml\n"
         f"#   (that survives version/feature/coexist changes), then <stack>_config(action='apply').\n"
         f"# Regenerate this snapshot on demand: <stack>_config(action='show', compose=True).\n"
         f"# Disable auto-generation: export STACKER_COMPOSE_DUMP=0\n\n"
     )
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(header + rendered)
     except OSError:
         return None
@@ -657,6 +667,7 @@ def _stack_config(instance, action, full, *, tool, project, services, override_p
         overrides = rendered_fn()
     except (RuntimeError, ValueError) as e:
         return {"status": "error", "message": f"could not read config: {e}"}
+    override_path.parent.mkdir(parents=True, exist_ok=True)
     override_path.write_text(_render_override_yaml(overrides, project))
     out = {"status": "ok", "instance": instance, "override_file": str(override_path),
            "overrides": {svc: sorted(kv.keys()) for svc, kv in overrides.items()},
@@ -1935,6 +1946,76 @@ def stack_preflight(kind: str = "apim", version: str = "latest", variant: str = 
             f"{kind} {resolved} needs port(s) {sorted({c['port'] for c in conflicts})}, held by "
             f"{sorted({c['project'] for c in conflicts})}. {choice}"),
         "options": options,
+    }
+
+
+@mcp.tool()
+def config_status(prune: bool = False) -> dict:
+    """Inventory the per-project config files and say which stacks are actually deployed.
+
+    The config dir (~/.gravitee/stacker-config) holds one subfolder per project with up to three
+    files: `override.yml` (your editable config diff — PERSISTS across down), `compose-snapshot.yml`
+    (read-only full compose — written on up, deleted on down, so its presence means the stack is UP),
+    and `<service>.gravitee.yml` (on-demand full-defaults dumps — persist). Because the snapshot is
+    tied to the run lifecycle, a snapshot whose project is NOT currently running is STALE (left over
+    from a down that bypassed the tool — a raw `docker compose down`, a crash, or a pre-0.10.2 build).
+
+    This reports each project as `up`/`down` (ground truth = running docker containers, not stacker's
+    records) and flags stale snapshots. Pass prune=True to DELETE the stale snapshots (and any empty
+    leftover project folders); overrides and gravitee.yml dumps are never touched. First migrates any
+    legacy flat `<project>.<kind>` files into their per-project subfolders.
+    """
+    moved = runner.migrate_config_layout()
+    base = runner.config_dir()
+    running = runner.running_compose_projects()
+
+    projects, pruned = [], []
+    for d in sorted(p for p in base.iterdir() if p.is_dir()):
+        project = d.name
+        up = project in running
+        override = (d / "override.yml").is_file()
+        snap = (d / "compose-snapshot.yml").is_file()
+        dumps = sorted(f.name for f in d.iterdir() if f.name.endswith(".gravitee.yml"))
+        stale = snap and not up
+        if stale and prune:
+            (d / "compose-snapshot.yml").unlink(missing_ok=True)
+            pruned.append(f"{project}/compose-snapshot.yml")
+            snap = stale = False
+        if prune and not override and not snap and not dumps:
+            try:
+                d.rmdir()
+                continue
+            except OSError:
+                pass
+        projects.append({
+            "project": project,
+            "state": "up" if up else "down",
+            "override": override,        # editable config (kept regardless of state)
+            "snapshot": snap,            # read-only; present ⇒ should be up
+            "stale_snapshot": stale,     # present but stack is down → cleanup candidate
+            "gravitee_yaml_dumps": dumps,
+        })
+
+    # anything still flat in the root is a straggler migration couldn't place (dest already existed)
+    legacy_flat = sorted(f.name for f in base.iterdir()
+                         if f.is_file() and f.name.endswith(".yml"))
+    stale_ct = sum(1 for p in projects if p["stale_snapshot"])
+    return {
+        "status": "ok",
+        "config_dir": str(base),
+        "projects": projects,
+        "summary": {"total": len(projects),
+                    "up": sum(1 for p in projects if p["state"] == "up"),
+                    "down": sum(1 for p in projects if p["state"] == "down"),
+                    "stale_snapshots": stale_ct},
+        "pruned": pruned or None,
+        "migrated": moved or None,
+        "legacy_flat_files": legacy_flat or None,
+        "note": ("A `compose-snapshot.yml` should exist only for an UP project (written on up, deleted "
+                 "on down). `override.yml` is your editable config and is kept regardless. "
+                 + (f"{stale_ct} stale snapshot(s) — call config_status(prune=True) to remove."
+                    if stale_ct and not prune else
+                    "Nothing stale." if not stale_ct else f"Pruned {len(pruned)}.")),
     }
 
 

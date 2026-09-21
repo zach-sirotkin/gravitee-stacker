@@ -70,6 +70,7 @@ The stack families listed above, tool by tool. Two meta tools first:
 | ----------------- | ---------------------------------------------------------------------------------------------------- |
 | `doctor`          | One-call readiness check (Docker, license) — what's set up and what's missing. Run it first. |
 | `stack_preflight` | Guided-launch preview (no side effects): resolves the version, computes the ports, checks conflicts, and returns the options — `start`, or on conflict `down_conflicting` vs `coexist`. Use it to ask the user which path before launching. |
+| `config_status`   | Inventory every project's config folder and say which stacks are actually **deployed** (running containers, not run-records), flagging **stale snapshots**. `prune=True` deletes the stale ones + empty folders (overrides/dumps kept). |
 
 **Recommended launch flow:** when asked to bring up a stack, (1) confirm the **version**
 (latest or a tag) and — for APIM — the **variant** (default/kafka); (2) `stack_preflight`;
@@ -111,7 +112,7 @@ mongodb + elasticsearch + gateway + management-api + console + portal) on ports
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | `apim_up`            | Resolves + pins a release, checks ports, starts APIM in the background. On a port conflict it does not start — returns `port_conflict`. Options: `version` (`"latest"` or e.g. `"4.12.7"`), `variant` (`default`/`kafka`), `features` (see below), `instance` (run several at once), `down_conflicting=true` (down the other stack first), `recreate=true`, `license="/path/…"`. |
 | `apim_status`        | Overall verdict + per-service health, pinned version, variant, features, project, and URLs. Takes `instance`. |
-| `apim_config`        | View + tweak the rendered `gravitee_*` config overrides on a running instance — `show` writes an editable `~/.gravitee/stacker-config/<project>.override.yml`, `apply` recreates to make edits live, `reset` reverts; `full=True` also dumps the hidden gravitee.yml defaults. See [Config](#config-see--tweak-the-rendered-values). |
+| `apim_config`        | View + tweak the rendered `gravitee_*` config overrides on a running instance — `show` writes an editable `~/.gravitee/stacker-config/<project>/override.yml`, `apply` recreates to make edits live, `reset` reverts; `full=True` also dumps the hidden gravitee.yml defaults. See [Config](#config-see--tweak-the-rendered-values). |
 | `apim_license`       | Show the enterprise license entitlements (tier/packs/features/expiry) loaded on a running instance — read from the mgmt-api node endpoint. A disabled EE feature usually means its pack isn't in `packs` (entitlement gap, not a mount problem). |
 | `apim_wait`          | **Block until the stack is actually healthy, then return at once** — the readiness-aware alternative to sleeping in a loop after `apim_up`. Returns the moment `overall` flips to healthy; fails fast on a crashed launcher (`failed`) or nothing running (`down`). `timeout_seconds` is a safety ceiling (raise it for a first-ever pull), not a fixed wait. |
 | `apim_list`          | Tracked APIM instances + status/version/features/URLs — **plus** `other_stacks_on_apim_ports` (quick-setups or untracked stacks actually holding 8082–8085; run-records alone are unreliable, so prefer `stack_preflight` for real occupancy). |
@@ -229,11 +230,16 @@ Hard to know what's *actually* configured on a running stack? `apim_config` / `a
 overlays actually set, fully interpolated — as an editable file you can change on the fly:
 
 ```
-apim_config(instance="default")                   # writes ~/.gravitee/stacker-config/gravitee-apim.override.yml
+apim_config(instance="default")                   # writes ~/.gravitee/stacker-config/gravitee-apim/override.yml
 # …edit any value in that file…
 apim_config(instance="default", action="apply")   # recreate gateway + mgmt-api → edits live (~20s), then apim_wait
 apim_config(instance="default", action="reset")   # delete override + recreate → back to base+features
 ```
+
+Each stack's config files live in **their own subfolder** of `~/.gravitee/stacker-config/`:
+`<project>/override.yml`, `<project>/compose-snapshot.yml`, `<project>/<service>.gravitee.yml`
+— so one stack's files group together. (Upgrading from an older layout? Flat files migrate into
+subfolders automatically on startup.)
 
 - **`show`** (default) writes/refreshes the editable override; **`apply`** recreates the config
   services so edits take effect (volumes kept); **`reset`** reverts.
@@ -250,8 +256,14 @@ apim_config(instance="default", action="reset")   # delete override + recreate �
   the whole stack the thin override diff doesn't repeat. It is **not** editable — it's a frozen
   picture (regenerating it would clobber edits); change config via the `.override.yml` next to
   it. Pass **`compose=True`** to force-refresh it on demand, or `STACKER_COMPOSE_DUMP=0` to turn
-  the auto-snapshot off. So each running stack lands two files: `<project>.override.yml` (edit
-  this) and `<project>.compose-snapshot.yml` (look only).
+  the auto-snapshot off. So each running stack's folder holds `override.yml` (edit this) and
+  `compose-snapshot.yml` (look only).
+- **`config_status()`** inventories every project's config folder and says which stacks are
+  actually **deployed** (ground truth = running containers), flagging **stale snapshots** (a
+  `compose-snapshot.yml` whose stack is down — left by a raw `docker compose down` or a crash).
+  **`config_status(prune=True)`** deletes those stale snapshots + empty leftover folders;
+  your `override.yml` and `gravitee.yml` dumps are never touched. Use it to see what's live and
+  tidy up — the file list alone isn't a deployment ledger.
 - Gravitee resolves config at **startup**, so "on the fly" means edit → recreate (fast), not a
   live hot-reload.
 
@@ -417,8 +429,8 @@ via `docker compose config --services`, so it never drifts from the actual compo
 | `AM_NGINX_PORT`  | `8086`                                                     | Default host port for the AM stack's nginx (overridden by `am_up`'s `port` arg). |
 | `AM_COMPOSE_FILE` | shipped `am-compose.yml`                                  | Point at your own AM compose instead of the bundled one. |
 | `APIM_FEATURES_DIR` | `~/.gravitee/stacker-features`                          | Where custom feature overlays (`<stack>-feature-<name>.yml`) live — your overlays win over bundled ones. |
-| `STACKER_CONFIG_DIR` | `~/.gravitee/stacker-config`                           | Where `*_config` writes the editable per-project override files + the read-only compose snapshots. |
-| `STACKER_COMPOSE_DUMP` | `1` (on)                                              | Set to `0`/`false` to stop auto-writing the `<project>.compose-snapshot.yml` on every up. |
+| `STACKER_CONFIG_DIR` | `~/.gravitee/stacker-config`                           | Root for per-project config subfolders (`<project>/override.yml` + `compose-snapshot.yml` + dumps). |
+| `STACKER_COMPOSE_DUMP` | `1` (on)                                              | Set to `0`/`false` to stop auto-writing the `<project>/compose-snapshot.yml` on every up. |
 | `GAMMA_MCP_STATE_DIR` | `<this project>/.run`                                 | Where the tracked up-process metadata + `up.log` live (per stack). The daily-use install points this at `~/.gravitee/stacker-run`. |
 
 **Customizing the APIM stack.** The shipped `apim-compose.yml` is a plain compose
@@ -604,7 +616,8 @@ am_up(instance="a")   /   am_up(instance="b")  → two AM stacks at once (8086 /
 
 See + tweak a running stack's config:
 ```
-apim_config                                → editable ~/.gravitee/stacker-config/gravitee-apim.override.yml
+apim_config                                → editable ~/.gravitee/stacker-config/gravitee-apim/override.yml
 apim_config(action="apply")   → apim_wait  → your edits are live (recreate, volumes kept)
 apim_config(full=True)                     → also dump the hidden gravitee.yml defaults for reference
+config_status()             /  (prune=True) → what's deployed vs. junk; prune deletes stale snapshots
 ```

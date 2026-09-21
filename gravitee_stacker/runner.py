@@ -32,12 +32,72 @@ def state_dir() -> Path:
 
 
 def config_dir() -> Path:
-    """Where per-project config-override files live (editable rendered gravitee_* values).
+    """Where per-project config lives (editable rendered gravitee_* values + snapshots).
     Shared across stacks; override with STACKER_CONFIG_DIR (default ~/.gravitee/stacker-config)."""
     d = Path(os.environ.get("STACKER_CONFIG_DIR")
              or Path.home() / ".gravitee" / "stacker-config").expanduser()
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+# Each stack's config files live in a per-PROJECT subfolder of config_dir():
+#   <config_dir>/<project>/override.yml          (editable config diff; persists)
+#   <config_dir>/<project>/compose-snapshot.yml  (read-only snapshot; up→write, down→delete)
+#   <config_dir>/<project>/<service>.gravitee.yml (on-demand full-defaults dump; persists)
+# so one stack's files group together instead of scattering across a flat directory.
+def project_config_dir(project: str) -> Path:
+    return config_dir() / project
+
+
+def override_path(project: str) -> Path:
+    return project_config_dir(project) / "override.yml"
+
+
+def compose_snapshot_path(project: str) -> Path:
+    return project_config_dir(project) / "compose-snapshot.yml"
+
+
+def gravitee_yaml_path(project: str, service: str) -> Path:
+    return project_config_dir(project) / f"{service}.gravitee.yml"
+
+
+def migrate_config_layout() -> list[str]:
+    """Move any legacy FLAT `<project>.<kind>` files into per-project subfolders. Idempotent;
+    safe to call repeatedly. Never clobbers a file already present in the subfolder. Returns the
+    moves made (for logging). Project/service names contain no dots, so parsing is unambiguous."""
+    base = config_dir()
+    moved: list[str] = []
+    for p in sorted(base.iterdir()):
+        if p.is_dir() or not p.name.endswith(".yml"):
+            continue
+        name, proj, leaf = p.name, None, None
+        if name.endswith(".override.yml"):
+            proj, leaf = name[: -len(".override.yml")], "override.yml"
+        elif name.endswith(".compose-snapshot.yml"):
+            proj, leaf = name[: -len(".compose-snapshot.yml")], "compose-snapshot.yml"
+        elif name.endswith(".gravitee.yml"):
+            stem = name[: -len(".gravitee.yml")]
+            if "." in stem:
+                proj, svc = stem.rsplit(".", 1)
+                leaf = f"{svc}.gravitee.yml"
+        if not proj or not leaf:
+            continue
+        dest = base / proj / leaf
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            continue  # a subfolder copy already won; leave the legacy file for manual cleanup
+        p.rename(dest)
+        moved.append(f"{name} -> {proj}/{leaf}")
+    return moved
+
+
+def running_compose_projects() -> set[str]:
+    """The set of docker-compose project names that currently have running containers —
+    the ground truth for 'which stacks are actually up', independent of stacker's records."""
+    p = subprocess.run(
+        ["docker", "ps", "--format", '{{.Label "com.docker.compose.project"}}'],
+        capture_output=True, text=True, timeout=15)
+    return {ln.strip() for ln in (p.stdout or "").splitlines() if ln.strip()}
 
 
 def _child_env() -> dict[str, str]:

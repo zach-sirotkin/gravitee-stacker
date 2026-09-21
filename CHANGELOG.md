@@ -4,6 +4,23 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.2] — 2026-09-21
+
+### Changed
+- **Per-project config layout.** Each stack's config files now live in their own subfolder of
+  `~/.gravitee/stacker-config/` — `<project>/override.yml`, `<project>/compose-snapshot.yml`,
+  `<project>/<service>.gravitee.yml` — instead of scattering as flat `<project>.<kind>` files.
+  One stack's files group together. **Legacy flat files migrate automatically on startup**
+  (idempotent, never clobbers); nothing to do by hand.
+
+### Added
+- **`config_status(prune=False)` — inventory + janitor.** Lists every project's config folder and
+  says which stacks are actually **deployed** (ground truth = running docker containers, not
+  stacker's own records), flagging **stale snapshots** — a `compose-snapshot.yml` whose stack is
+  down (left over from a raw `docker compose down`, a crash, or a pre-0.10.2 build). `prune=True`
+  deletes the stale snapshots and any empty leftover folders; your `override.yml` and
+  `gravitee.yml` dumps are never touched. Answers "what is currently running, and what's junk?"
+
 ## [0.10.1] — 2026-09-02
 
 ### Added
