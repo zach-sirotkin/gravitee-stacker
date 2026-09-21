@@ -243,8 +243,10 @@ subfolders automatically on startup.)
 
 - **`show`** (default) writes/refreshes the editable override; **`apply`** recreates the config
   services so edits take effect (volumes kept); **`reset`** reverts.
-- The override file is **auto-layered** onto every future up/recreate for that project, so
-  edits persist until you `reset`.
+- The override is **ephemeral** — it applies to the **currently-running** stack (edit → `apply`)
+  and is **deleted on `down`**, so a fresh up starts from base+features and never inherits a
+  stale override. **For config you want on every stack, use a [feature overlay](#composable-features)
+  in `~/.gravitee/stacker-features` instead** — that's the persistent layer.
 - These are the top **overrides** layer only. The image's `gravitee.yml` ships hundreds of
   **hidden defaults** you never set (e.g. `email.enabled: false` — the reason the [`mailpit`
   feature](#composable-features) has to flip it). Pass **`full=True`** to also dump each

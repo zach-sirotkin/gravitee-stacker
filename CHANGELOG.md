@@ -4,6 +4,18 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.3] — 2026-09-21
+
+### Changed
+- **Config override is now ephemeral, not persistent.** The `<project>/override.yml` written by
+  `*_config` applies to the **currently-running** stack (edit → `apply`) and is now **deleted on
+  `*_down`**, alongside the compose snapshot. A fresh `*_up` therefore starts from base + features
+  and never silently inherits a stale override. Previously it auto-layered onto *every* future up,
+  which meant a value captured in one session (e.g. a customer's sharding tag `gravitee_tags`)
+  would quietly ride onto every new stack and, for a tagged gateway, make it skip untagged APIs.
+  - **For config you want on every stack, use a feature overlay** (`~/.gravitee/stacker-features/
+    <stack>-feature-<name>.yml`, passed via `features=[...]`) — that's the persistent layer by design.
+
 ## [0.10.2] — 2026-09-21
 
 ### Changed

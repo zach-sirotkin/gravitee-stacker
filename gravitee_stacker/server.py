@@ -543,8 +543,10 @@ def _render_override_yaml(overrides: dict, project: str) -> str:
         "# actually set (fully interpolated). Edit any value below, then apply with:",
         "#   apim_config(instance=..., action='apply')",
         "# This is the OVERRIDES layer only — the image's gravitee.yml has many more HIDDEN",
-        "# defaults (e.g. email.enabled) not shown here. This file is auto-layered onto the",
-        "# project on every up/recreate until you apim_config(action='reset').",
+        "# defaults (e.g. email.enabled) not shown here. EPHEMERAL: this override applies to the",
+        "# CURRENTLY-RUNNING stack (edit → apply) and is DELETED on down — a fresh up starts from",
+        "# base+features, never this file. For config you want on EVERY stack, make a feature",
+        "# overlay in ~/.gravitee/stacker-features instead.",
         "services:",
     ]
     for svc in sorted(overrides):
@@ -628,6 +630,25 @@ def _remove_compose_snapshot(project: str) -> None:
         pass
 
 
+def _clear_ephemeral_config(project: str) -> None:
+    """On DOWN, clear this project's per-run config: the read-only snapshot AND the editable
+    override. The override is scoped to the running stack (edit → apply while it's up); it is NOT
+    persistent, so a fresh up of this project starts from base+features, never a stale override.
+    For config you want on EVERY stack, use a feature overlay (~/.gravitee/stacker-features)."""
+    _remove_compose_snapshot(project)
+    try:
+        runner.override_path(project).unlink(missing_ok=True)
+    except OSError:
+        pass
+    # tidy the now-possibly-empty project folder (keep it if reference dumps remain)
+    try:
+        d = runner.project_config_dir(project)
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+    except OSError:
+        pass
+
+
 def _stack_config(instance, action, full, *, tool, project, services, override_path,
                   running, rendered_fn, recreate_fn, compose=False, compose_fn=None) -> dict:
     """Shared view/tweak-config logic for apim_config / am_config / gamma_config."""
@@ -700,9 +721,11 @@ def apim_config(instance: str = "default", action: str = "show", full: bool = Fa
     Surfaces the config values stacker + your overlays actually set (fully interpolated) — the
     top OVERRIDES layer, NOT the image's hidden gravitee.yml defaults (email.enabled, ratelimit,
     cors, …). action="show" (default) (re)writes an editable
-    ~/.gravitee/stacker-config/<project>.override.yml; "apply" recreates gateway+management-api
-    so edits take effect (volumes kept, ~20s → apim_wait); "reset" reverts. The override file is
-    auto-layered on every future up. Config is startup-time, so "on the fly" = edit → recreate.
+    ~/.gravitee/stacker-config/<project>/override.yml; "apply" recreates gateway+management-api
+    so edits take effect (volumes kept, ~20s → apim_wait); "reset" reverts. Config is startup-time,
+    so "on the fly" = edit → recreate. The override is EPHEMERAL — scoped to the running stack and
+    DELETED on down, so a fresh up starts from base+features (never a stale override). For config
+    you want on EVERY stack, make a feature overlay in ~/.gravitee/stacker-features instead.
 
     Read-only reference dumps on `show`: full=True writes each service's in-image gravitee.yml
     (all HIDDEN defaults); compose=True force-refreshes the full-compose SNAPSHOT
@@ -757,7 +780,7 @@ def apim_down(instance: str = "default", timeout_seconds: int = 180, volumes: bo
     variant = apim.current_variant(instance)
     result = apim.run_down(timeout_seconds, variant, instance, apim.current_features(instance), volumes)
     apim.forget_up(instance)
-    _remove_compose_snapshot(apim.project_for(variant, instance))
+    _clear_ephemeral_config(apim.project_for(variant, instance))
     if result["timed_out"]:
         return {"status": "timeout", "instance": instance, "message": f"down exceeded {timeout_seconds}s.",
                 "stdout_tail": (result["stdout"] or "")[-2000:],
@@ -1250,7 +1273,7 @@ def am_down(instance: str = "default", timeout_seconds: int = 180) -> dict:
     """Stop an AM instance (`docker compose down`, volumes preserved)."""
     result = am.run_down(timeout_seconds, instance, features=am.current_features(instance))
     am.forget_up(instance)
-    _remove_compose_snapshot(am.project_for(instance))
+    _clear_ephemeral_config(am.project_for(instance))
     if result["timed_out"]:
         return {"status": "timeout", "instance": instance, "message": f"down exceeded {timeout_seconds}s.",
                 "stdout_tail": (result["stdout"] or "")[-2000:],
@@ -1497,7 +1520,7 @@ def gamma_down(instance: str = "default", volumes: bool = False, timeout_seconds
     feats = gamma.current_features(instance)
     res = gamma.run_down(timeout_seconds, instance=instance, volumes=volumes, features=feats)
     gamma.forget_up(instance)
-    _remove_compose_snapshot(gamma.project_for(instance))
+    _clear_ephemeral_config(gamma.project_for(instance))
     status = "ok" if res.get("returncode") == 0 else ("timeout" if res.get("timed_out") else "error")
     return {"status": status, "instance": instance, "volumes_removed": volumes,
             "returncode": res.get("returncode"), "stdout": res.get("stdout", ""), "stderr": res.get("stderr", "")}
