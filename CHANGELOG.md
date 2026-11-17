@@ -4,6 +4,16 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.4] — 2026-11-17
+
+### Fixed
+- **Gamma: license is now mounted into the gateway too, not just the management-api.** `gamma-license.yml`
+  previously mounted the license only into `management_api` (what Agent Management reads), so EE **gateway**
+  plugins used by Gamma — e.g. the MCP proxy reactor (`apim-mcp-proxy-reactor`) — refused to load with a
+  "not licensed" error. Now it mounts into both `gateway` and `management_api`, mirroring `apim-license.yml`
+  and the Kafka stack (which already licensed both). Only applies when a license is resolved; OSS Gamma is
+  unaffected.
+
 ## [0.10.3] — 2026-09-21
 
 ### Changed

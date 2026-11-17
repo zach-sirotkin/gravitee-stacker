@@ -1,7 +1,12 @@
 # Optional license overlay for the public Gamma stack — layered via `-f` only when a real
-# license file is resolved (mirrors apim-license.yml). Mounts it into the management-api,
-# which is what Agent Management reads. All other Gamma modules run without it.
+# license file is resolved (mirrors apim-license.yml). Mounts it into BOTH the gateway and the
+# management-api: the management-api is what Agent Management reads, and the gateway needs it for
+# EE gateway plugins used by Gamma (e.g. the MCP proxy reactor, apim-mcp-proxy-reactor, which the
+# gateway refuses to load unlicensed). All other Gamma modules run without it.
 services:
+  gateway:
+    volumes:
+      - ${GAMMA_LICENSE}:/opt/graviteeio-gateway/license/license.key:ro
   management_api:
     volumes:
       - ${GAMMA_LICENSE}:/opt/graviteeio-management-api/license/license.key:ro
