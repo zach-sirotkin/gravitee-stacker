@@ -20,6 +20,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     Your `.tf` config is the durable, version-independent definition — re-apply onto a fresh stack.
   - `doctor` reports the `terraform` toolchain; `config_status` inventories TF state and flags it
     stale (present but its stack is down); shared `TF_PLUGIN_CACHE_DIR` avoids per-project downloads.
+- **`apim_tf_seed(pack="demo")` — bundled seed packs.** Populate a fresh stack with realistic data
+  in one call (the thing a raw stack lacks, vs. a guided-lab playground). The `demo` pack stands up
+  the full governance chain — an API with an API-KEY plan, a consumer application, and a subscription
+  with a working key — so the API is immediately callable (`X-Gravitee-Api-Key`). Packs ship in the
+  wheel (`gravitee_stacker/tf-packs/`), use core resources only (version-safe), and run through the
+  same provider selection + gating; re-seed any fresh stack in one command.
 
 ## [0.10.4] — 2026-11-17
 

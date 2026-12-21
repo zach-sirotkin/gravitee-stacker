@@ -109,6 +109,21 @@ def plugin_cache_dir() -> Path:
     return d
 
 
+# ── bundled seed packs (ready-made HCL scenarios shipped with stacker) ────────
+def packs_dir() -> Path:
+    return Path(__file__).resolve().parent / "tf-packs"
+
+
+def list_packs() -> list[str]:
+    d = packs_dir()
+    return sorted(p.name for p in d.iterdir() if p.is_dir()) if d.is_dir() else []
+
+
+def pack_dir(pack: str) -> Optional[Path]:
+    d = packs_dir() / pack
+    return d if d.is_dir() else None
+
+
 def reset_state(project: str) -> bool:
     """Delete a project's tf working dir (called when its volumes are wiped). Best-effort."""
     d = state_dir(project)

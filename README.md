@@ -114,7 +114,7 @@ mongodb + elasticsearch + gateway + management-api + console + portal) on ports
 | `apim_status`        | Overall verdict + per-service health, pinned version, variant, features, project, and URLs. Takes `instance`. |
 | `apim_config`        | View + tweak the rendered `gravitee_*` config overrides on a running instance — `show` writes an editable `~/.gravitee/stacker-config/<project>/override.yml`, `apply` recreates to make edits live, `reset` reverts; `full=True` also dumps the hidden gravitee.yml defaults. See [Config](#config-see--tweak-the-rendered-values). |
 | `apim_license`       | Show the enterprise license entitlements (tier/packs/features/expiry) loaded on a running instance — read from the mgmt-api node endpoint. A disabled EE feature usually means its pack isn't in `packs` (entitlement gap, not a mount problem). |
-| `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` | **Declarative config via Terraform + the Management API Automation endpoint** — point at a folder of `.tf` resource files (the `gravitee-io/apim` provider is generated for you) to stand up APIs/apps/subscriptions. Seed/declare, not continuous reconcile: `plan` first (shows drift), then `apply`. Auto-selects the provider version for the running APIM and gates versions. See [Terraform](#terraform-declarative-config-seed--declare). |
+| `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` / `apim_tf_seed` | **Declarative config via Terraform + the Management API Automation endpoint** — point at a folder of `.tf` resource files (the `gravitee-io/apim` provider is generated for you) to stand up APIs/apps/subscriptions; `apim_tf_seed` applies a bundled ready-made pack. Seed/declare, not continuous reconcile: `plan` first (shows drift), then `apply`. Auto-selects the provider version for the running APIM and gates versions. See [Terraform](#terraform-declarative-config-seed--declare). |
 | `apim_wait`          | **Block until the stack is actually healthy, then return at once** — the readiness-aware alternative to sleeping in a loop after `apim_up`. Returns the moment `overall` flips to healthy; fails fast on a crashed launcher (`failed`) or nothing running (`down`). `timeout_seconds` is a safety ceiling (raise it for a first-ever pull), not a fixed wait. |
 | `apim_list`          | Tracked APIM instances + status/version/features/URLs — **plus** `other_stacks_on_apim_ports` (quick-setups or untracked stacks actually holding 8082–8085; run-records alone are unreliable, so prefer `stack_preflight` for real occupancy). |
 | `apim_down`          | `docker compose down` (volumes preserved). `volumes=true` → `down -v` (wipe data, e.g. for a clean version downgrade). Takes `instance`.                                        |
@@ -277,10 +277,17 @@ declaratively, via the official [`gravitee-io/apim`](https://registry.terraform.
 Terraform provider talking to the Management API's Automation endpoint:
 
 ```
-apim_tf_plan(config_dir="./my-apis")     # preview (shows drift) — always run this first
+apim_tf_seed(pack="demo")                # fastest start: apply a bundled ready-made scenario
+apim_tf_plan(config_dir="./my-apis")     # preview your own config (shows drift) — run this first
 apim_tf_apply(config_dir="./my-apis")    # create/update the resources on the live stack
 apim_tf_destroy()                        # remove what it created
 ```
+
+**`apim_tf_seed`** populates a fresh stack with realistic data in one call — the thing a raw stack
+lacks. The default `demo` pack stands up the full governance chain (an API with an API-KEY plan, a
+consumer application, and a subscription with a working key), so the API is immediately callable:
+`curl -H "X-Gravitee-Api-Key: tfdemoapikey1234567890abcdefghij" http://localhost:8082/tf-demo-echo/`.
+Packs ship in the wheel and use core resources only, so they re-seed any fresh stack in one command.
 
 - **`config_dir` holds your resource `.tf` files only** — the provider block (server URL + auth)
   is generated for you and wired to the instance's actual mgmt port (coexist-safe).

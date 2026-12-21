@@ -786,6 +786,27 @@ def apim_tf_destroy(instance: str = "default", config_dir: str = "") -> dict:
 
 
 @mcp.tool()
+def apim_tf_seed(instance: str = "default", pack: str = "demo", action: str = "apply") -> dict:
+    """Apply a BUNDLED Terraform seed pack to a running APIM — ready-made platform content.
+
+    This is the fast way to populate a fresh stack with realistic data (the thing a raw stack
+    lacks). The default `demo` pack stands up the full governance chain: an API with an API-KEY
+    plan, a consumer application, and a subscription (with a known key) — so the API is immediately
+    callable: `curl -H "X-Gravitee-Api-Key: tfdemoapikey1234567890abcdefghij" http://localhost:<gw>/tf-demo-echo/`.
+
+    `action="apply"` (default) creates it; `action="plan"` previews. Packs are version-safe (core
+    resources only) and run through the same provider auto-selection + gating as apim_tf_apply; the
+    state is reset when the instance's volumes are wiped, so re-seed any fresh stack in one call.
+    Unknown `pack` returns the list of available packs. Remove a seeded pack with apim_tf_destroy.
+    """
+    pd = terraform.pack_dir(pack)
+    if pd is None:
+        return {"status": "error", "message": f"unknown pack '{pack}'.",
+                "available_packs": terraform.list_packs()}
+    return terraform.run(instance, "plan" if action == "plan" else "apply", str(pd))
+
+
+@mcp.tool()
 def apim_list() -> dict:
     """List tracked APIM instances (for coexist) with their status — PLUS what's actually
     running on Docker.
