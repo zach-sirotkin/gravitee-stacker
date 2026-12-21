@@ -70,7 +70,7 @@ The stack families listed above, tool by tool. Two meta tools first:
 | ----------------- | ---------------------------------------------------------------------------------------------------- |
 | `doctor`          | One-call readiness check (Docker, license) — what's set up and what's missing. Run it first. |
 | `stack_preflight` | Guided-launch preview (no side effects): resolves the version, computes the ports, checks conflicts, and returns the options — `start`, or on conflict `down_conflicting` vs `coexist`. Use it to ask the user which path before launching. |
-| `config_status`   | Inventory every project's config folder and say which stacks are actually **deployed** (running containers, not run-records), flagging **stale snapshots**. `prune=True` deletes the stale ones + empty folders (overrides/dumps kept). |
+| `config_status`   | Inventory every project's config folder and say which stacks are actually **deployed** (running containers, not run-records), flagging **stale** overrides, snapshots and TF state on stopped projects. `prune=True` deletes them + empty folders (reference dumps kept). |
 
 **Recommended launch flow:** when asked to bring up a stack, (1) confirm the **version**
 (latest or a tag) and — for APIM — the **variant** (default/kafka); (2) `stack_preflight`;
@@ -261,12 +261,16 @@ subfolders automatically on startup.)
   it. Pass **`compose=True`** to force-refresh it on demand, or `STACKER_COMPOSE_DUMP=0` to turn
   the auto-snapshot off. So each running stack's folder holds `override.yml` (edit this) and
   `compose-snapshot.yml` (look only).
+- **Stale files can't re-apply.** `override.yml`, `compose-snapshot.yml` and `tf/` belong to a
+  running stack. A stop that bypasses stacker (raw `docker compose down`, a crash, a Docker
+  restart) can leave them behind, so every **fresh** `*_up` first drops a leftover override and
+  snapshot before assembling the stack — a stale override never silently re-applies. (Terraform
+  state is kept: a restart with preserved volumes has the same data.)
 - **`config_status()`** inventories every project's config folder and says which stacks are
-  actually **deployed** (ground truth = running containers), flagging **stale snapshots** (a
-  `compose-snapshot.yml` whose stack is down — left by a raw `docker compose down` or a crash).
-  **`config_status(prune=True)`** deletes those stale snapshots + empty leftover folders;
-  your `override.yml` and `gravitee.yml` dumps are never touched. Use it to see what's live and
-  tidy up — the file list alone isn't a deployment ledger.
+  actually **deployed** (ground truth = running containers), flagging **stale** overrides,
+  snapshots and `tf/` state on stopped projects. **`config_status(prune=True)`** deletes them plus
+  any folder left empty; the `.gravitee.yml` reference dumps are always kept. Use it to see what's
+  live and tidy up — the file list alone isn't a deployment ledger.
 - Gravitee resolves config at **startup**, so "on the fly" means edit → recreate (fast), not a
   live hot-reload.
 
@@ -656,5 +660,5 @@ See + tweak a running stack's config:
 apim_config                                → editable ~/.gravitee/stacker-config/gravitee-apim/override.yml
 apim_config(action="apply")   → apim_wait  → your edits are live (recreate, volumes kept)
 apim_config(full=True)                     → also dump the hidden gravitee.yml defaults for reference
-config_status()             /  (prune=True) → what's deployed vs. junk; prune deletes stale snapshots
+config_status()             /  (prune=True) → what's deployed vs. junk; prune deletes stale overrides/snapshots/tf
 ```

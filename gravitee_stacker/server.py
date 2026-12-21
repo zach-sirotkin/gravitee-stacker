@@ -326,7 +326,8 @@ def apim_up(version: str = "latest", variant: str = "default", instance: str = "
     # containers (authoritative: the launcher exits once `up -d` returns). When the requested
     # version/variant/features DIFFER from what's running, recreate=True reconfigures IN PLACE
     # (down+up, volumes kept) so a config-iteration is ONE call, not down-then-up.
-    if apim.is_up_running(instance) or apim.stack_running(variant, instance):
+    fresh_start = not (apim.is_up_running(instance) or apim.stack_running(variant, instance))
+    if not fresh_start:
         cur_variant = apim.current_variant(instance) or variant
         cur_version = apim.current_version(instance)
         cur_features = list(apim.current_features(instance) or [])
@@ -351,6 +352,11 @@ def apim_up(version: str = "latest", variant: str = "default", instance: str = "
         # (keep volumes) using its CURRENT variant/features, then fall through to the normal
         # up path below with the new config.
         apim.run_down(180, variant=cur_variant, instance=instance, features=cur_features)
+    else:
+        # Fresh start: drop any override/snapshot a down-that-bypassed-stacker left behind,
+        # BEFORE compose files are assembled — otherwise a stale override would silently
+        # re-apply. (tf state is data-bound and kept: preserved volumes = same data.)
+        _clear_ephemeral_config(apim.project_for(variant, instance))
 
     license_path, license_src = apim.resolve_license(license)
     if apim.requires_license(variant) and not license_path:
@@ -1234,6 +1240,7 @@ def am_up(version: str = "latest", instance: str = "default", port: int = 0, fea
                            f"Starting it again would RECREATE its containers. Inspect with "
                            f"am_status(instance='{instance}'), stop with am_down(instance='{instance}'), "
                            "or run a SECOND stack as a named instance."}
+    _clear_ephemeral_config(am.project_for(instance))  # fresh start: drop stale override/snapshot
 
     docker_err = runner.docker_running_error()
     if docker_err:
@@ -1482,6 +1489,7 @@ def gamma_up(version: str = "latest", instance: str = "default", features: list 
                 "message": f"Gamma instance '{instance}' is already running. Inspect gamma_status("
                            f"instance='{instance}'), stop with gamma_down(instance='{instance}'), or run a "
                            "SECOND stack as a named instance (e.g. instance='b')."}
+    _clear_ephemeral_config(gamma.project_for(instance))  # fresh start: drop stale override/snapshot
     offset = gamma.allocate_offset(instance, features)
     if offset is None:
         return {"status": "blocked",
@@ -2041,16 +2049,20 @@ def stack_preflight(kind: str = "apim", version: str = "latest", variant: str = 
 def config_status(prune: bool = False) -> dict:
     """Inventory the per-project config files and say which stacks are actually deployed.
 
-    The config dir (~/.gravitee/stacker-config) holds one subfolder per project with up to three
-    files: `override.yml` (your editable config diff — PERSISTS across down), `compose-snapshot.yml`
-    (read-only full compose — written on up, deleted on down, so its presence means the stack is UP),
-    and `<service>.gravitee.yml` (on-demand full-defaults dumps — persist). Because the snapshot is
-    tied to the run lifecycle, a snapshot whose project is NOT currently running is STALE (left over
-    from a down that bypassed the tool — a raw `docker compose down`, a crash, or a pre-0.10.2 build).
+    The config dir (~/.gravitee/stacker-config) holds one subfolder per project. What each file
+    is, and when it is STALE (left behind by a down that bypassed the tool — a raw `docker compose
+    down`, a crash, a Docker restart, or a stop under an older build):
+      - `override.yml` — editable config diff for the RUNNING stack; deleted on down.
+        Stale if present while the project is down (it would re-apply on the next up).
+      - `compose-snapshot.yml` — read-only full compose; written on up, deleted on down.
+        Stale if present while the project is down.
+      - `tf/` — Terraform state; data-bound (valid only while the stack and its data live).
+        Stale if present while the project is down.
+      - `<service>.gravitee.yml` — on-demand full-defaults reference dumps; never stale, never pruned.
 
-    This reports each project as `up`/`down` (ground truth = running docker containers, not stacker's
-    records) and flags stale snapshots. Pass prune=True to DELETE the stale snapshots (and any empty
-    leftover project folders); overrides and gravitee.yml dumps are never touched. First migrates any
+    Reports each project as `up`/`down` (ground truth = running docker containers, not stacker's
+    records) and flags stale items. Pass prune=True to DELETE the stale overrides, snapshots and
+    tf state (and any folder left empty); reference dumps are never touched. First migrates any
     legacy flat `<project>.<kind>` files into their per-project subfolders.
     """
     moved = runner.migrate_config_layout()
@@ -2063,41 +2075,47 @@ def config_status(prune: bool = False) -> dict:
         up = project in running
         override = (d / "override.yml").is_file()
         snap = (d / "compose-snapshot.yml").is_file()
-        dumps = sorted(f.name for f in d.iterdir() if f.name.endswith(".gravitee.yml"))
         tf_state = (d / "tf" / "terraform.tfstate").is_file()
-        stale = snap and not up
-        stale_tf = tf_state and not up   # tfstate is data-bound; a down project's state is stale
-        if stale and prune:
-            (d / "compose-snapshot.yml").unlink(missing_ok=True)
-            pruned.append(f"{project}/compose-snapshot.yml")
-            snap = stale = False
-        if stale_tf and prune:
-            terraform.reset_state(project)
-            pruned.append(f"{project}/tf/")
-            tf_state = stale_tf = False
-        if prune and not override and not snap and not dumps and not tf_state:
-            try:
+        dumps = sorted(f.name for f in d.iterdir() if f.name.endswith(".gravitee.yml"))
+        stale_override = override and not up
+        stale_snap = snap and not up
+        stale_tf = (d / "tf").is_dir() and not up   # any tf/ leftovers on a down project
+        if prune:
+            if stale_override:
+                (d / "override.yml").unlink(missing_ok=True)
+                pruned.append(f"{project}/override.yml")
+                override = stale_override = False
+            if stale_snap:
+                (d / "compose-snapshot.yml").unlink(missing_ok=True)
+                pruned.append(f"{project}/compose-snapshot.yml")
+                snap = stale_snap = False
+            if stale_tf:
+                terraform.reset_state(project)
+                pruned.append(f"{project}/tf/")
+                tf_state = stale_tf = False
+            for junk in (".DS_Store",):
+                (d / junk).unlink(missing_ok=True)
+            if not any(d.iterdir()):
                 d.rmdir()
                 continue
-            except OSError:
-                pass
         projects.append({
             "project": project,
             "state": "up" if up else "down",
-            "override": override,        # editable config (kept regardless of state)
-            "snapshot": snap,            # read-only; present ⇒ should be up
-            "stale_snapshot": stale,     # present but stack is down → cleanup candidate
-            "tf_state": tf_state,        # terraform state (data-bound: valid only while up)
-            "stale_tf_state": stale_tf,  # present but stack is down → stale, cleanup candidate
+            "override": override,
+            "stale_override": stale_override,
+            "snapshot": snap,
+            "stale_snapshot": stale_snap,
+            "tf_state": tf_state,
+            "stale_tf_state": stale_tf,
             "gravitee_yaml_dumps": dumps,
         })
 
     # anything still flat in the root is a straggler migration couldn't place (dest already existed)
     legacy_flat = sorted(f.name for f in base.iterdir()
                          if f.is_file() and f.name.endswith(".yml"))
-    stale_ct = sum(1 for p in projects if p["stale_snapshot"])
-    stale_tf_ct = sum(1 for p in projects if p["stale_tf_state"])
-    total_stale = stale_ct + stale_tf_ct
+    counts = {k: sum(1 for p in projects if p[k])
+              for k in ("stale_override", "stale_snapshot", "stale_tf_state")}
+    total_stale = sum(counts.values())
     return {
         "status": "ok",
         "config_dir": str(base),
@@ -2105,18 +2123,18 @@ def config_status(prune: bool = False) -> dict:
         "summary": {"total": len(projects),
                     "up": sum(1 for p in projects if p["state"] == "up"),
                     "down": sum(1 for p in projects if p["state"] == "down"),
-                    "stale_snapshots": stale_ct,
-                    "stale_tf_states": stale_tf_ct},
+                    "stale_overrides": counts["stale_override"],
+                    "stale_snapshots": counts["stale_snapshot"],
+                    "stale_tf_states": counts["stale_tf_state"]},
         "pruned": pruned or None,
         "migrated": moved or None,
         "legacy_flat_files": legacy_flat or None,
-        "note": ("A `compose-snapshot.yml` and a `tf/` state should exist only for an UP project. "
-                 "`override.yml` is your editable config and the `.gravitee.yml` dumps are kept regardless. "
+        "note": ("`override.yml`, `compose-snapshot.yml` and `tf/` belong to a RUNNING stack; on a down "
+                 "project they are stale. `.gravitee.yml` dumps are reference files and always kept. "
                  + (f"{total_stale} stale item(s) — call config_status(prune=True) to remove."
-                    if total_stale and not prune else
-                    "Nothing stale." if not total_stale else f"Pruned {len(pruned)}.")),
+                    if total_stale else
+                    f"Pruned {len(pruned)}." if pruned else "Nothing stale.")),
     }
-
 
 @mcp.tool()
 def doctor() -> dict:

@@ -4,6 +4,18 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1] — 2026-12-21
+
+### Fixed
+- **A leftover `override.yml` can no longer silently re-apply.** Overrides are deleted on `*_down`,
+  but a stop that bypasses stacker (raw `docker compose down`, a crash, a Docker restart) left them
+  behind — and the next `*_up` layered them right back on (seen with a Gamma override). Every
+  **fresh** `apim_up` / `am_up` / `gamma_up` now drops a leftover override and snapshot before
+  assembling the stack. Reconfiguring a *running* APIM with `recreate=True` keeps its override, and
+  Terraform state is kept (data-bound: preserved volumes = same data).
+- **`config_status` now flags and prunes stale overrides** (and any leftover `tf/` folder) on stopped
+  projects, alongside stale snapshots. Its docstring no longer claims overrides persist across down.
+
 ## [0.11.0] — 2026-12-21
 
 ### Added
