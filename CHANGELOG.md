@@ -21,6 +21,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Cloud account, the hybrid gateway's Cloud token (from a file → a Kubernetes Secret, never printed)
   and license; nothing is bundled. Gateway + Redis only; `gateway_port` must match an HTTP domain
   registered on the gateway in Cloud. Readiness reports `cloud: connected` from `/_node/health`.
+  `gamma=True` targets a Gravitee **Gamma** control plane (sets `gamma.enabled`; 4.12+).
+  Credentials: `cloud_gateway="<name>"` → `~/.gravitee/cloud/<name>.token` + `<name>.license.key`; with
+  nothing given and a single saved gateway, it's used automatically; `cloud_token_file=` still works.
 - `config_status` treats running stacker kind clusters as up; `doctor` reports kind/helm/kubectl.
 
 Verified end to end on 4.14.16: up → healthy (~2.5 min) → Terraform seed (gateway 200 with key / 401
@@ -29,6 +32,10 @@ delete (tf state reset).
 Hybrid verified live against Gravitee Cloud on 4.12.17: healthy in ~1.5 min, license + 14 APIs
 synced from Cloud, Cloud reporter started, `cloud: connected`; a Cloud-defined keyless API
 (`/echo/`) answered 200 through the local gateway → delete.
+Dedicated-gateway workflow verified: created a hybrid gateway in the Cloud console (domains
+`localhost:8082`, `localhost:28082`), saved its token/license to `~/.gravitee/cloud/`, `hybrid_up()` with
+no credential args → Cloud shows it Connected (4.14.16), 14 APIs synced, `/echo/` 200. `gamma=True`
+against a classic control plane: still syncs and routes.
 
 ## [0.12.0] — 2026-12-21
 

@@ -353,16 +353,27 @@ Reproduce **Next-Gen Cloud hybrid** customers: a gateway on your machine connect
 Gravitee Cloud. Only the gateway runs locally (plus Redis for rate limiting); APIs, plans and
 subscriptions sync from Cloud and analytics report to Cloud.
 
-**Requirements — nothing is bundled with stacker; use your own Cloud account:**
-1. A Gravitee **Next-Gen Cloud** account with a **hybrid gateway** created in it.
-2. That gateway's **Cloud token**, saved to a file (Cloud console → Gateways → your gateway → Cloud
-   Tokens → Generate; it is shown once). Keep it `chmod 600`.
-3. Its **license** (same page) — as `~/.gravitee/license.key` or `license=<path>`. Required.
-4. An **HTTP domain** registered on that gateway for `localhost:<gateway_port>` (e.g.
-   `http://localhost:8082`) — the gateway rejects any other Host with *No context-path matches*.
+**Requirements — nothing is bundled with stacker; use your own Cloud account.** Recommended:
+create a **dedicated hybrid gateway for stacker** (one-time, ~1 minute) so it never shares a
+gateway with anything else:
+
+1. Gravitee Cloud → Dashboard → **Deploy Gateway** → **Hybrid Gateway** → pick an environment.
+2. **HTTP Domains:** add `localhost:8082` — *no protocol* (the console rejects `http://`). Add
+   `localhost:28082` too if you also run compose stacks on 8082 (coexist band).
+3. **Generate Installation Details** → copy the **Cloud Token** and **License Key** (shown once) to:
+   ```
+   ~/.gravitee/cloud/<name>.token          # e.g. stacker-local.token     chmod 600
+   ~/.gravitee/cloud/<name>.license.key    # the license, base64-decoded  chmod 600
+   ```
+4. Optionally rename the gateway (its page → General Details → Name), e.g. `stacker-local`.
+
+Other options: an extra token on an existing gateway (a gateway allows up to 10 active tokens;
+Gateways → your gateway → Cloud Tokens → Generate), or any token/license paths via
+`cloud_token_file=` / `license=`.
 
 ```
-hybrid_up(cloud_token_file="~/secrets/cloud-token.txt", version="4.12.17", gateway_port=8082)
+hybrid_up(version="4.14.16")                    # finds the single saved gateway in ~/.gravitee/cloud/
+hybrid_up(cloud_gateway="stacker-local", gateway_port=28082)   # pick one by name / another domain
 hybrid_wait()          # ready + "cloud": "connected" once it syncs from Cloud
 hybrid_logs()          # gateway (or redis) logs: sync, deploys, Cloud reporter
 hybrid_down()          # stop (resumable) · hybrid_down(volumes=True) deletes the cluster
@@ -370,6 +381,13 @@ hybrid_down()          # stop (resumable) · hybrid_down(volumes=True) deletes t
 
 - Cluster `stacker-hybrid[-<instance>]`; gateway on `localhost:<gateway_port>`, its internal API on
   `<gateway_port> + 10000` (`/_node`, basic `admin/adminadmin`). `values_file` is layered on top.
+- **Gamma control planes:** pass `gamma=True` when your Cloud control plane is Gravitee **Gamma**
+  (APIM 4.12+). It sets `gamma.enabled` on the gateway, which AuthZ policies / PDP sync need.
+  `hybrid_status` shows `control_plane: gamma|apim`. Harmless if set against a classic control
+  plane (sync and routing unaffected). The AuthZ/PDP plugins also need a Gamma-entitled license —
+  with a classic license they log "detected but not activated".
+- Use the **same version as your Cloud control plane** (shown on the Cloud dashboard per
+  environment).
 - `hybrid_wait` / `hybrid_status` read the gateway's `/_node/health`: `cloud: connected` means the
   management repository (Cloud sync) is healthy.
 - **Secrets:** the token goes from your file straight into a Kubernetes Secret — never into a values

@@ -2254,15 +2254,20 @@ def helm_down(instance: str = "default", volumes: bool = False) -> dict:
 
 # ── Next-Gen Cloud HYBRID gateway on kind (hybrid_*) ──────────────────────────
 @mcp.tool()
-def hybrid_up(cloud_token_file: str, version: str = "latest", instance: str = "default",
-              gateway_port: int = 8082, license: str = "", values_file: str = "") -> dict:
+def hybrid_up(cloud_gateway: str = "", version: str = "latest", instance: str = "default",
+              gateway_port: int = 8082, license: str = "", values_file: str = "",
+              gamma: bool = False, cloud_token_file: str = "") -> dict:
     """Run a NEXT-GEN CLOUD HYBRID GATEWAY on a local kind cluster, connected to YOUR Gravitee Cloud.
 
     Requirements (nothing is bundled with stacker — use your own Cloud account):
       - a Gravitee Next-Gen Cloud account with a hybrid gateway created in it;
-      - that gateway's Cloud token saved to a file (Cloud console → Gateways → your hybrid gateway →
-        Cloud Tokens → Generate; it is shown once) — pass its path as `cloud_token_file`;
-      - its license key (same page) — saved as ~/.gravitee/license.key, or pass `license=<path>`.
+      - that gateway's Cloud token and license key (shown once when you create the gateway, or
+        Gateways → your gateway → Cloud Tokens → Generate).
+    Where stacker finds them (first match wins):
+      1. `cloud_token_file=<path>` (+ `license=<path>`, else the usual ~/.gravitee/license.key lookup);
+      2. `cloud_gateway="<name>"` → ~/.gravitee/cloud/<name>.token + <name>.license.key — the
+         recommended layout: one pair per Cloud gateway, files chmod 600;
+      3. nothing given and exactly one ~/.gravitee/cloud/*.token → that one.
     Only the gateway runs here (control plane disabled) plus a Redis for rate limiting; APIs, plans and
     subscriptions sync from Cloud and analytics report to Cloud. The token goes from your file straight
     into a Kubernetes Secret and is never written elsewhere or printed.
@@ -2270,6 +2275,9 @@ def hybrid_up(cloud_token_file: str, version: str = "latest", instance: str = "d
     `gateway_port` MUST match an HTTP domain registered on that gateway in Cloud (e.g. localhost:8082):
     the gateway rejects any other Host with "No context-path matches the request URI". Use the same
     `version` as your Cloud control plane. The gateway's internal API is on gateway_port + 10000.
+
+    `gamma=True` when the Cloud control plane is Gravitee GAMMA (Cloud dashboard shows Gamma): sets
+    `gamma.enabled` on the gateway, required for AuthZ policy / PDP sync. APIM 4.12+.
     Use for Cloud-connection issues (token, sync, Cloud reporting); for pure config repros apim_up /
     helm_up are faster. Background: returns "starting" → hybrid_wait.
     """
@@ -2294,17 +2302,19 @@ def hybrid_up(cloud_token_file: str, version: str = "latest", instance: str = "d
     if rec:
         helm.forget(instance, "hybrid")
 
-    tok = Path(cloud_token_file).expanduser() if cloud_token_file else None
-    if not tok or not tok.is_file() or tok.stat().st_size == 0:
-        return {"status": "blocked", "message": "cloud_token_file is required and must be a non-empty file "
-                "holding your hybrid gateway's Cloud token (Gravitee Cloud → Gateways → <gateway> → Cloud Tokens)."}
-    license_path, license_src = helm.license_path_for(license)
+    tok, saved_license, cerr = _cloud_credentials(cloud_gateway, cloud_token_file)
+    if cerr:
+        return {"status": "blocked", "message": cerr}
+    license_path, license_src = helm.license_path_for(license or saved_license or "")
     if not license_path:
         return {"status": "blocked", "message": "a license is required for a Cloud hybrid gateway — copy it from "
                 "your hybrid gateway's page in Gravitee Cloud to ~/.gravitee/license.key, or pass license=<path>."}
     resolved, verr = helm.resolve_version(version)
     if verr:
         return {"status": "blocked", "message": verr}
+    if gamma and helm._mm(resolved) < helm.GAMMA_MIN_VERSION:
+        return {"status": "blocked", "message": f"gamma=True needs APIM/chart 4.12+ (got {resolved}); Gamma "
+                "control planes run 4.12 or later — match your control-plane version."}
     vf = None
     if values_file:
         p = Path(values_file).expanduser()
@@ -2316,15 +2326,42 @@ def hybrid_up(cloud_token_file: str, version: str = "latest", instance: str = "d
         return {"status": "blocked", "message": f"host port(s) {busy} are in use (a compose or kind stack?). "
                 "Stop it, or pick another gateway_port that is registered as an HTTP domain in Cloud."}
     rec = helm.launch(instance, resolved, license_path, vf, resume=False, profile="hybrid",
-                      gateway_port=gateway_port, token_file=str(tok.resolve()))
+                      gateway_port=gateway_port, token_file=str(tok.resolve()), gamma=gamma)
     return {"status": "starting", "instance": instance, "version": resolved, "cluster": rec.cluster,
             "kube_context": helm.kube_context(instance, "hybrid"), "urls": helm.urls_of(rec),
             "license": {"mounted": True, "source": license_src}, "values_file": vf,
+            "control_plane": "gamma" if gamma else "apim",
             "log_path": str(helm.log_path(instance, "hybrid")),
             "reminders": [f"localhost:{gateway_port} must be an HTTP domain registered on this gateway in "
                           "Gravitee Cloud, or every call 404s with 'No context-path matches'.",
                           "Match the version to your Cloud control plane (shown in the Cloud console)."],
             "next": f"Call hybrid_wait(instance='{instance}')."}
+
+
+CLOUD_CRED_DIR = Path.home() / ".gravitee" / "cloud"
+
+
+def _cloud_credentials(name: str, token_file: str) -> "tuple[Path | None, str | None, str | None]":
+    """(token path, saved license path or None, error). Never reads or returns the token itself."""
+    if token_file:
+        tok = Path(token_file).expanduser()
+    elif name:
+        tok = CLOUD_CRED_DIR / f"{name}.token"
+    else:
+        found = sorted(CLOUD_CRED_DIR.glob("*.token")) if CLOUD_CRED_DIR.is_dir() else []
+        if len(found) != 1:
+            names = [f.stem for f in found]
+            hint = (f"(saved: {names})" if names else
+                    "— save its token as ~/.gravitee/cloud/<name>.token and license as <name>.license.key "
+                    "(chmod 600), or pass cloud_token_file=<path>. Create the gateway in Gravitee Cloud: "
+                    "Dashboard → Deploy Gateway → Hybrid Gateway → add the HTTP domain localhost:<port> "
+                    "(no protocol) → Generate Installation Details.")
+            return None, None, f"which Cloud gateway? pass cloud_gateway=<name> {hint}"
+        tok = found[0]
+    if not tok.is_file() or tok.stat().st_size == 0:
+        return None, None, f"Cloud token file not found or empty: {tok}"
+    lic = tok.with_name(tok.stem + ".license.key")
+    return tok, (str(lic) if lic.is_file() else None), None
 
 
 def _hybrid_view(instance: str) -> dict:
