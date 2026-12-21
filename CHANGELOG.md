@@ -4,9 +4,21 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.11.1] — 2026-12-21
+## [0.12.0] — 2026-12-21
+
+### Added
+- **`bridge` APIM feature — classic-hybrid topology, locally.** `apim_up(features=["bridge"])` adds a
+  dedicated bridge-server gateway (bridge service on :18092, sync off) and switches `apim-gateway` to a
+  data plane that reads its management repository over HTTP (`management.type=http`). This is the path a
+  Classic Cloud hybrid customer's remote gateway uses, so classic-hybrid behavior (bridge sync, HTTP-mode
+  gateway quirks) reproduces with no Cloud account. EE (requires a license); the bridge port shifts with a
+  coexist offset; combine with `redis-rate-limit` for the usual hybrid rate-limit store. Verified live: the
+  gateway logs `Repository [MANAGEMENT] loaded by http`, and an API seeded through the management API is
+  served by the data-plane gateway via the bridge (200 with key, 401 without).
 
 ### Fixed
+- **APIM `urls` now include feature endpoints.** `apim_up` / `apim_status` dropped the mailpit,
+  alert-engine node API and (new) bridge-server URLs even though the ports were published.
 - **A leftover `override.yml` can no longer silently re-apply.** Overrides are deleted on `*_down`,
   but a stop that bypasses stacker (raw `docker compose down`, a crash, a Docker restart) left them
   behind — and the next `*_up` layered them right back on (seen with a Gamma override). Every

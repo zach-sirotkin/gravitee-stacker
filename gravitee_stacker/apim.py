@@ -40,10 +40,10 @@ VARIANTS = ("default", "kafka")
 # base compose (OSS or kafka). Each adds a capability's service(s) + gateway env. They
 # attach to the `storage` network and reach apim-gateway by name. Coexist works because
 # the base + overlays are all port-parameterized (see _FEATURE_PORTS).
-FEATURES = ("prometheus", "redis-rate-limit", "debug-logging", "alert-engine", "mailpit")
+FEATURES = ("prometheus", "redis-rate-limit", "debug-logging", "alert-engine", "mailpit", "bridge")
 
 # Features that need an EE license (like the kafka variant). alert-engine (AE) is EE.
-FEATURES_REQUIRING_LICENSE = ("alert-engine",)
+FEATURES_REQUIRING_LICENSE = ("alert-engine", "bridge")  # the bridge is an EE capability
 
 # Features layered onto EVERY deploy unless opted out. Override machine-wide with
 # APIM_DEFAULT_FEATURES (comma-separated; set it empty to disable all defaults), or
@@ -58,11 +58,23 @@ _FEATURE_PORTS = {
     "debug-logging": [],
     "alert-engine": [("APIM_AE_MGMT_PORT", 18072)],  # AE node/management API (/_node/*)
     "mailpit": [("APIM_MAILPIT_PORT", 8025)],         # Mailpit web UI (SMTP :1025 internal)
+    "bridge": [("APIM_BRIDGE_PORT", 18092)],          # classic-hybrid bridge server (/_bridge)
 }
 
 # Feature-level gotchas surfaced on apim_up (when the feature is layered on) + referenced
 # by quicksetup for the AE case. Curated from live end-to-end testing.
 FEATURE_GOTCHAS = {
+    "bridge": {
+        "severity": "info",
+        "summary": "Classic-hybrid topology: apim-gateway is a DATA PLANE that reads APIs, plans and "
+                   "subscriptions over HTTP from apim-bridge-server (management.type=http), not from "
+                   "Mongo. A deploy goes console/mgmt-api -> Mongo -> bridge -> gateway sync, so "
+                   "propagation can lag a sync cycle. The gateway still keeps its own rate-limit store "
+                   "(Mongo here unless you add redis-rate-limit) and reporter, as in classic hybrid.",
+        "fix": "Check the gateway log for 'Repository [MANAGEMENT] loaded by http' and 'Bridge Server "
+               "connection successful'. Query the bridge directly: curl -u admin:adminadmin "
+               "http://localhost:<bridge port>/_bridge/apis (port is in the up result's urls).",
+    },
     "alert-engine": {
         "severity": "warning",
         "summary": "After a FRESH-VOLUME start (down -v then up, or first-ever up), the "
@@ -415,6 +427,8 @@ def plan_ports(offset: int, variant: str = "default", features=None) -> dict:
         urls["alert-engine node API"] = eff["apim-alert-engine"][0]
     if "mailpit" in features and "apim-mailpit" in eff:
         urls["mailpit"] = eff["apim-mailpit"][0]
+    if "bridge" in features and "apim-bridge-server" in eff:
+        urls["bridge server"] = eff["apim-bridge-server"][0]
     return {"port_env": port_env, "ports": ports, "urls": urls}
 
 

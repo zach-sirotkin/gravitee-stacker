@@ -137,6 +137,7 @@ combine cleanly and mix freely:
 | `debug-logging` **(on by default)** | verbose `DEBUG` logs from the gateway + management-api (`io.gravitee` at DEBUG, via a bundled `logback-debug.xml`) | via `apim_logs` |
 | `alert-engine` **(EE license)** | Gravitee Alert Engine wired to the gateway **container-to-container** on the shared network (`ws_discovery=false`), so it receives gateway events. | node API on **:18072** (`/_node/*`); create alerts in the console |
 | `mailpit` | Local SMTP capture (Mailpit) + `email.enabled=true` on the management-api — so registration / password-reset / subscription emails are exercisable locally instead of silently no-oping. | Mailpit web UI on **:8025**; SMTP `:1025` internal |
+| `bridge` **(EE license)** | **Classic-hybrid topology.** Adds a dedicated bridge-server gateway (sync off) and turns `apim-gateway` into a data plane that pulls APIs/plans/subscriptions over HTTP from it (`management.type=http`) — the same path a Classic Cloud customer's remote gateway uses, with no Cloud account needed. The gateway keeps its own rate-limit store and reporter; add `redis-rate-limit` for the usual hybrid setup. | bridge on **:18092** (`/_bridge/*`, basic `admin/adminadmin`) |
 
 **Alert Engine — one gotcha to know.** After a **fresh-volume** start, restart the gateway
 once the stack is healthy — **`apim_alert_engine_fix(instance)`** — or alerts *silently*

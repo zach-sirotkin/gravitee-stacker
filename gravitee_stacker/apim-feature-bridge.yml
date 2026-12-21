@@ -1,0 +1,56 @@
+# Feature overlay: CLASSIC-HYBRID bridge topology (EE — requires a license).
+#
+#   apim-gateway (data plane) --HTTP /_bridge--> apim-bridge-server --> apim-mongodb
+#   management.type=http                         dedicated gateway, sync OFF
+#
+# Reproduces a Classic Cloud hybrid gateway locally. In Classic Cloud the control plane and
+# the bridge server are Gravitee-hosted; here both run in this stack, so no Cloud account is
+# needed. The data-plane gateway no longer reads the config DB — it pulls APIs, plans,
+# subscriptions, etc. over HTTP from the bridge, exactly like a customer's remote gateway.
+# As in classic hybrid it keeps its OWN rate-limit store and reporter: combine with
+# features=["bridge", "redis-rate-limit"] for the usual Redis rate limiting.
+# The bridge's host port (default 18092) shifts with a coexist instance's offset.
+services:
+  apim-bridge-server:
+    image: graviteeio/apim-gateway:${APIM_VERSION:-latest}
+    restart: always
+    networks: [storage]
+    depends_on:
+      apim-mongodb:
+        condition: service_healthy
+    ports:
+      - "${APIM_BRIDGE_PORT:-18092}:18092"   # bridge server, e.g. curl -u admin:adminadmin localhost:18092/_bridge/apis
+    volumes:
+      - ${APIM_LICENSE}:/opt/graviteeio-gateway/license/license.key:ro
+    environment:
+      - gravitee_management_mongodb_uri=mongodb://apim-mongodb:27017/gravitee?serverSelectionTimeoutMS=5000&connectTimeoutMS=5000&socketTimeoutMS=5000
+      - gravitee_ratelimit_mongodb_uri=mongodb://apim-mongodb:27017/gravitee?serverSelectionTimeoutMS=5000&connectTimeoutMS=5000&socketTimeoutMS=5000
+      - gravitee_reporters_elasticsearch_enabled=false
+      # serve the management repository over HTTP on :18092 (basic auth admin/adminadmin, no TLS)
+      - gravitee_services_bridge_http_enabled=true
+      - gravitee_services_bridge_http_port=18092
+      - gravitee_services_bridge_http_host=0.0.0.0
+      - gravitee_services_bridge_http_authentication_type=basic
+      - gravitee_services_bridge_http_authentication_users_admin=adminadmin
+      - gravitee_services_bridge_http_secured=false
+      # a dedicated bridge: it must not deploy APIs or take traffic itself
+      - gravitee_services_sync_enabled=false
+      - gravitee_services_gatewaydebug_enabled=false
+    healthcheck:
+      # any HTTP answer on :18092 means the bridge is listening
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:18092/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  apim-gateway:
+    depends_on:
+      apim-bridge-server:
+        condition: service_healthy
+    environment:
+      # data plane: fetch the management repository from the bridge instead of Mongo
+      - gravitee_management_type=http
+      - gravitee_management_http_url=http://apim-bridge-server:18092
+      - gravitee_management_http_authentication_type=basic
+      - gravitee_management_http_authentication_basic_username=admin
+      - gravitee_management_http_authentication_basic_password=adminadmin

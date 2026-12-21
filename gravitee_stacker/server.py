@@ -84,6 +84,13 @@ def _apim_urls(role_ports: dict) -> dict:
         out["gateway"] = f"http://localhost:{role_ports['gateway']}"
     if role_ports.get("prometheus"):
         out["prometheus"] = f"http://localhost:{role_ports['prometheus']}"
+    if role_ports.get("mailpit"):
+        out["mailpit"] = f"http://localhost:{role_ports['mailpit']}"
+    if role_ports.get("alert-engine node API"):
+        out["alert-engine node API"] = f"http://localhost:{role_ports['alert-engine node API']}/_node"
+    if role_ports.get("bridge server"):
+        out["bridge server"] = (f"http://localhost:{role_ports['bridge server']}/_bridge "
+                                "(basic admin/adminadmin)")
     return out
 
 
@@ -242,6 +249,12 @@ def apim_up(version: str = "latest", variant: str = "default", instance: str = "
                              container (fixes what the ee-with-alert-engine quick-setup
                              can't). **Requires an EE license.** Alerts are still created
                              manually in the console.
+      * "bridge"           — CLASSIC-HYBRID topology: the gateway becomes a data plane that
+                             pulls its config over HTTP from a dedicated bridge-server
+                             gateway (management.type=http), like a Classic Cloud customer's
+                             remote gateway — no Cloud account needed. **Requires an EE
+                             license.** Bridge on host port 18092. Add "redis-rate-limit"
+                             for the usual hybrid rate-limit store.
     They combine freely, e.g. features=["prometheus","redis-rate-limit"], and on the
     kafka base too — so `variant="kafka", features=[...]` is a Kafka stack with those
     add-ons. (These are the curated, coexist-safe equivalent of the one-shot
