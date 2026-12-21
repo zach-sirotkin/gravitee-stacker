@@ -27,7 +27,8 @@ Verified end to end on 4.14.16: up → healthy (~2.5 min) → Terraform seed (ga
 without) → stop → resume → seeded API still served → `helm_upgrade` with a values file applied →
 delete (tf state reset).
 Hybrid verified live against Gravitee Cloud on 4.12.17: healthy in ~1.5 min, license + 14 APIs
-synced from Cloud, Cloud reporter started, `cloud: connected` → delete.
+synced from Cloud, Cloud reporter started, `cloud: connected`; a Cloud-defined keyless API
+(`/echo/`) answered 200 through the local gateway → delete.
 
 ## [0.12.0] — 2026-12-21
 
