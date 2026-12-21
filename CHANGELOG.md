@@ -16,6 +16,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (official Mongo/Elasticsearch images instead); locally cached images are preloaded into the node
   (works around `kind load` failing on Docker Desktop's containerd store). Up-records persist to disk.
 - **`backend="helm"` on `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` / `apim_tf_seed`.**
+- **AM on kind: `product="am"` on every `helm_*` tool** — the official `graviteeio/am` chart, AM 4.0+,
+  gateway/management API/console on 8092/8093/8094 (+coexist bands), Mongo on a persistent volume,
+  stacker-owned NodePort Services (the AM chart can't pin nodePorts), `dataPlanes` pointed at the
+  in-cluster Mongo, console URLs wired for localhost. Resume pings Mongo before restarting AM (its
+  management API otherwise hangs ~5 min after a node restart).
 - **`hybrid_*` — a Next-Gen Cloud hybrid gateway on kind, connected to YOUR Gravitee Cloud.**
   `hybrid_up` / `hybrid_wait` / `hybrid_status` / `hybrid_logs` / `hybrid_down`. Requires your own
   Cloud account, the hybrid gateway's Cloud token (from a file → a Kubernetes Secret, never printed)
@@ -29,6 +34,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Verified end to end on 4.14.16: up → healthy (~2.5 min) → Terraform seed (gateway 200 with key / 401
 without) → stop → resume → seeded API still served → `helm_upgrade` with a values file applied →
 delete (tf state reset).
+AM verified end to end on 4.14.2 (ready ~100 s → domain + app → gateway client_credentials token 200
+→ stop/resume ~80 s with data kept → values-file upgrade → delete) and 4.6.35; charts render 4.0–4.14.
 Hybrid verified live against Gravitee Cloud on 4.12.17: healthy in ~1.5 min, license + 14 APIs
 synced from Cloud, Cloud reporter started, `cloud: connected`; a Cloud-defined keyless API
 (`/echo/`) answered 200 through the local gateway → delete.

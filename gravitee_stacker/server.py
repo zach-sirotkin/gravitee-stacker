@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
@@ -2062,16 +2063,29 @@ def stack_preflight(kind: str = "apim", version: str = "latest", variant: str = 
     }
 
 
-# ── Self-hosted APIM on kind via Helm (helm_*) ────────────────────────────────
-def _helm_view(instance: str) -> dict:
-    s = helm.status(instance)
+# ── Self-hosted APIM / AM on kind via Helm (helm_*) ───────────────────────────
+_HELM_PRODUCTS = ("apim", "am")
+
+
+def _helm_product(product: str) -> Optional[str]:
+    p = (product or "apim").strip().lower()
+    return p if p in _HELM_PRODUCTS else None
+
+
+def _bad_product(product: str) -> dict:
+    return {"status": "invalid_product", "message": f"product must be one of {list(_HELM_PRODUCTS)} (got {product!r})."}
+
+
+def _helm_view(instance: str, product: str = "apim") -> dict:
+    s = helm.status(instance, product)
     return {k: v for k, v in s.items() if v is not None}
 
 
 @mcp.tool()
 def helm_up(version: str = "latest", instance: str = "default", values_file: str = "",
-            license: str = "") -> dict:
-    """Stand up SELF-HOSTED APIM on a local kind cluster with the official Helm chart (background).
+            license: str = "", product: str = "apim") -> dict:
+    """Stand up SELF-HOSTED APIM (or AM, product="am") on a local kind cluster with the official Helm
+    chart (background).
 
     Use this to reproduce customers who run Gravitee on Kubernetes/Helm — and, with `values_file`,
     to test THEIR Helm values: your file is layered on top of stacker's base values (-f), so it
@@ -2084,35 +2098,44 @@ def helm_up(version: str = "latest", instance: str = "default", values_file: str
     Cloud needed. The chart's Bitnami Mongo/Elasticsearch subcharts stay off (unpullable); official
     images run instead. License: optional, same lookup as apim_up (`~/.gravitee/license.key`).
     Needs docker, kind, helm and kubectl (doctor checks them).
+
+    product="am": Access Management with the `graviteeio/am` chart — cluster `stacker-am[-<instance>]`,
+    gateway/management API/console on 8092/8093/8094 (+20000, +40000 for coexist), Mongo only.
+    Chart version == AM version; AM >= 4.0. Console login admin/adminadmin. Instances are per
+    product: helm_up(product="am") and helm_up() can run side by side.
     """
+    prod = _helm_product(product)
+    if prod is None:
+        return _bad_product(product)
     miss = helm.missing_tools()
     if miss:
         return {"status": "blocked", "message": f"missing tool(s): {miss} — install them (e.g. brew install {' '.join(miss)})."}
     err = runner.docker_running_error()
     if err:
         return {"status": "blocked", "message": err}
-    node, rec = helm.node_state(instance), helm.load(instance)
+    node, rec = helm.node_state(instance, prod), helm.load(instance, prod)
     if node == "running":
-        return {"status": "already_running", **_helm_view(instance),
+        return {"status": "already_running", **_helm_view(instance, prod),
                 "message": "already up — helm_status for health, helm_upgrade to change values, "
                            "helm_down to stop."}
     if node == "stopped" and rec:
         if version not in ("", "latest") and version != rec.version:
             return {"status": "blocked", "message": f"instance '{instance}' is a STOPPED {rec.version} cluster. "
-                    f"Resume it with helm_up(instance='{instance}') then helm_upgrade(version=…), or "
-                    f"helm_down(instance='{instance}', volumes=True) for a fresh {version}."}
-        busy = runner.ports_in_use(list(helm.host_ports(rec.offset).values()))
+                    f"Resume it with helm_up(instance='{instance}', product='{prod}') then helm_upgrade(version=…), "
+                    f"or helm_down(instance='{instance}', product='{prod}', volumes=True) for a fresh {version}."}
+        busy = runner.ports_in_use(list(helm.host_ports(rec.offset, prod).values()))
         if busy:
             return {"status": "blocked", "message": f"can't resume: host port(s) {busy} are now held by "
                     "something else (a compose stack?). Free them or helm_down(volumes=True)."}
-        rec = helm.launch(instance, rec.version, None, rec.values_file, resume=True, offset=rec.offset)
-        return {"status": "resuming", "instance": instance, "version": rec.version,
-                "urls": helm.urls_for(rec.offset), "log_path": str(helm.log_path(instance)),
-                "next": f"Call helm_wait(instance='{instance}')."}
+        rec = helm.launch(instance, rec.version, None, rec.values_file, resume=True, offset=rec.offset,
+                          profile=prod)
+        return {"status": "resuming", "product": prod, "instance": instance, "version": rec.version,
+                "urls": helm.urls_for(rec.offset, prod), "log_path": str(helm.log_path(instance, prod)),
+                "next": f"Call helm_wait(instance='{instance}', product='{prod}')."}
     if rec:  # record but no cluster: it was deleted outside stacker
-        helm.forget(instance)
+        helm.forget(instance, prod)
 
-    resolved, verr = helm.resolve_version(version)
+    resolved, verr = helm.resolve_version(version, prod)
     if verr:
         return {"status": "blocked", "message": verr}
     vf = None
@@ -2121,35 +2144,41 @@ def helm_up(version: str = "latest", instance: str = "default", values_file: str
         if not p.is_file():
             return {"status": "blocked", "message": f"values_file not found: {p}"}
         vf = str(p.resolve())
-    offset = helm.allocate_offset(instance)
+    offset = helm.allocate_offset(instance, prod)
     if offset is None:
-        return {"status": "blocked", "message": "no free host-port band (8082-8085 / +20000 / +40000) — "
-                "stop a stack first (helm_list / apim_list)."}
+        band = "8092-8094" if prod == "am" else "8082-8085"
+        return {"status": "blocked", "message": f"no free host-port band ({band} / +20000 / +40000) — "
+                "stop a stack first (helm_list / apim_list / am_list)."}
     license_path, license_src = helm.license_path_for(license)
-    project = helm.project_for(instance)
+    project = helm.project_for(instance, prod)
     _clear_ephemeral_config(project)     # fresh cluster: no leftovers
     terraform.reset_state(project)       # fresh cluster = fresh data, so any old tf state is stale
-    rec = helm.launch(instance, resolved, license_path, vf, resume=False, offset=offset)
-    return {"status": "starting", "instance": instance, "version": resolved,
-            "cluster": rec.cluster, "kube_context": helm.kube_context(instance), "namespace": helm.NAMESPACE,
+    rec = helm.launch(instance, resolved, license_path, vf, resume=False, offset=offset, profile=prod)
+    return {"status": "starting", "product": prod, "instance": instance, "version": resolved,
+            "cluster": rec.cluster, "kube_context": helm.kube_context(instance, prod), "namespace": helm.namespace(prod),
             "mode": "coexist" if offset else "canonical", "port_offset": offset,
-            "urls": helm.urls_for(offset), "values_file": vf,
+            "urls": helm.urls_for(offset, prod), "values_file": vf,
             "license": {"mounted": bool(license_path), "source": license_src},
-            "log_path": str(helm.log_path(instance)),
-            "next": f"Call helm_wait(instance='{instance}') — first run of a version takes a few minutes "
-                    "(cluster create + images); cached images are preloaded."}
+            "log_path": str(helm.log_path(instance, prod)),
+            "next": f"Call helm_wait(instance='{instance}', product='{prod}') — first run of a version takes a "
+                    "few minutes (cluster create + images); cached images are preloaded."}
 
 
 @mcp.tool()
-def helm_wait(instance: str = "default", timeout_seconds: int = 900, poll_seconds: int = 5) -> dict:
-    """Block until a kind/Helm APIM instance is healthy (every deployment ready), then return.
+def helm_wait(instance: str = "default", timeout_seconds: int = 900, poll_seconds: int = 5,
+              product: str = "apim") -> dict:
+    """Block until a kind/Helm APIM (or AM, product="am") instance is healthy (every deployment ready
+    and its host ports answering), then return.
 
     Returns early on failure (the provisioning job failed — log_tail says where), or if the cluster
     is stopped/absent. `timeout_seconds` is a ceiling, not a sleep. Don't wrap this in a sleep loop.
     """
+    prod = _helm_product(product)
+    if prod is None:
+        return _bad_product(product)
     t0 = time.time()
     while True:
-        s = helm.status(instance)
+        s = helm.status(instance, prod)
         if s["overall"] in ("healthy", "failed", "stopped", "down"):
             break
         if time.time() - t0 > timeout_seconds:
@@ -2162,15 +2191,16 @@ def helm_wait(instance: str = "default", timeout_seconds: int = 900, poll_second
 
 
 @mcp.tool()
-def helm_status(instance: str = "default") -> dict:
-    """Status of a kind/Helm APIM instance: overall verdict, node state, per-deployment readiness,
-    version, port offset and URLs (plus the provisioning log tail while starting/failed)."""
-    return _helm_view(instance)
+def helm_status(instance: str = "default", product: str = "apim") -> dict:
+    """Status of a kind/Helm APIM (or AM, product="am") instance: overall verdict, node state,
+    per-deployment readiness, version, port offset and URLs (plus the log tail while starting/failed)."""
+    prod = _helm_product(product)
+    return _helm_view(instance, prod) if prod else _bad_product(product)
 
 
 @mcp.tool()
 def helm_list() -> dict:
-    """List stacker kind instances (self-hosted APIM from helm_up and Cloud hybrid gateways from
+    """List stacker kind instances (self-hosted APIM / AM from helm_up and Cloud hybrid gateways from
     hybrid_up), plus any running stacker-* clusters it has no record for."""
     rows = [{"instance": i, **{k: helm.status(i, prof)[k] for k in ("profile", "overall", "version", "cluster", "urls")}}
             for prof in helm.PROFILES for i in helm.known_instances(prof)]
@@ -2180,18 +2210,22 @@ def helm_list() -> dict:
 
 
 @mcp.tool()
-def helm_logs(component: str, instance: str = "default", lines: int = 100) -> dict:
-    """Tail logs for one component of a kind/Helm APIM instance:
-    gateway, api (management API), ui (console), portal, mongo, elasticsearch."""
-    if component not in helm.PROFILES["apim"]["logs"]:
-        return {"status": "invalid_component", "valid": sorted(helm.PROFILES["apim"]["logs"])}
-    p = helm.logs(instance, component, lines)
+def helm_logs(component: str, instance: str = "default", lines: int = 100, product: str = "apim") -> dict:
+    """Tail logs for one component of a kind/Helm instance. APIM: gateway, api (management API),
+    ui (console), portal, mongo, elasticsearch. AM (product="am"): gateway, api, ui, mongo."""
+    prod = _helm_product(product)
+    if prod is None:
+        return _bad_product(product)
+    if component not in helm.PROFILES[prod]["logs"]:
+        return {"status": "invalid_component", "valid": sorted(helm.PROFILES[prod]["logs"])}
+    p = helm.logs(instance, component, lines, prod)
     return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
             "component": component, "logs": p.stdout or p.stderr}
 
 
 @mcp.tool()
-def helm_upgrade(instance: str = "default", values_file: str = "", version: str = "") -> dict:
+def helm_upgrade(instance: str = "default", values_file: str = "", version: str = "",
+                 product: str = "apim") -> dict:
     """Re-apply Helm values (and optionally a different chart/APIM version) to a RUNNING kind instance.
 
     The Helm equivalent of apim_config apply: edit your values file, call this, then helm_wait.
@@ -2199,9 +2233,12 @@ def helm_upgrade(instance: str = "default", values_file: str = "", version: str 
     existing data can hit migrations (downgrades especially) — helm_down(volumes=True) + helm_up for
     a clean one.
     """
-    rec = helm.load(instance)
-    if rec is None or helm.node_state(instance) != "running":
-        return {"status": "not_running", "message": f"kind instance '{instance}' isn't running — helm_up first."}
+    prod = _helm_product(product)
+    if prod is None:
+        return _bad_product(product)
+    rec = helm.load(instance, prod)
+    if rec is None or helm.node_state(instance, prod) != "running":
+        return {"status": "not_running", "message": f"{prod} kind instance '{instance}' isn't running — helm_up first."}
     vf = None
     if values_file:
         p = Path(values_file).expanduser()
@@ -2210,12 +2247,12 @@ def helm_upgrade(instance: str = "default", values_file: str = "", version: str 
         vf = str(p.resolve())
     preloaded = None
     if version and version != rec.version:
-        resolved, verr = helm.resolve_version(version)
+        resolved, verr = helm.resolve_version(version, prod)
         if verr:
             return {"status": "blocked", "message": verr}
         version = resolved
-        preloaded = helm.preload_images(instance, version)
-    p = helm.upgrade(instance, vf, version or None)
+        preloaded = helm.preload_images(instance, version, prod)
+    p = helm.upgrade(instance, vf, version or None, prod)
     if p.returncode == 0:
         if vf:
             rec.values_file = vf
@@ -2225,30 +2262,34 @@ def helm_upgrade(instance: str = "default", values_file: str = "", version: str 
     return {"status": "upgrading" if p.returncode == 0 else "error", "instance": instance,
             "version": rec.version, "values_file": rec.values_file, "preloaded": preloaded,
             "output_tail": (p.stdout + p.stderr)[-1500:],
-            "next": f"Call helm_wait(instance='{instance}')."}
+            "next": f"Call helm_wait(instance='{instance}', product='{prod}')."}
 
 
 @mcp.tool()
-def helm_down(instance: str = "default", volumes: bool = False) -> dict:
-    """Stop a kind/Helm APIM instance. Default: STOP the cluster (data kept, host ports freed;
-    helm_up resumes it). volumes=True: DELETE the cluster and its data (and its Terraform state)."""
-    node, rec = helm.node_state(instance), helm.load(instance)
-    project = helm.project_for(instance)
+def helm_down(instance: str = "default", volumes: bool = False, product: str = "apim") -> dict:
+    """Stop a kind/Helm APIM (or AM, product="am") instance. Default: STOP the cluster (data kept,
+    host ports freed; helm_up resumes it). volumes=True: DELETE the cluster and its data (and its
+    Terraform state)."""
+    prod = _helm_product(product)
+    if prod is None:
+        return _bad_product(product)
+    node, rec = helm.node_state(instance, prod), helm.load(instance, prod)
+    project = helm.project_for(instance, prod)
     if node == "absent":
         if rec:
-            helm.forget(instance)
+            helm.forget(instance, prod)
         return {"status": "ok", "instance": instance, "message": "no cluster (already gone)."}
     if volumes:
-        p = helm.delete(instance)
-        helm.forget(instance)
+        p = helm.delete(instance, prod)
+        helm.forget(instance, prod)
         _clear_ephemeral_config(project)
         terraform.reset_state(project)
         action = "deleted"
     else:
-        p = helm.stop(instance)
+        p = helm.stop(instance, prod)
         action = "stopped (data kept — helm_up resumes it)"
     return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
-            "cluster": helm.cluster_name(instance), "action": action,
+            "product": prod, "cluster": helm.cluster_name(instance, prod), "action": action,
             "output": (p.stdout + p.stderr)[-800:]}
 
 
@@ -2542,7 +2583,7 @@ def doctor() -> dict:
                       "needed_for": "apim_tf_* (declarative config via the Automation API); "
                                     "optional — only for TF-driven seeding, APIM >= 4.9."},
         "kubernetes": {"ok": not k8s_missing, "missing": k8s_missing or None,
-                       "needed_for": "helm_* (self-hosted APIM on kind) and hybrid_* (Cloud hybrid gateway on kind); optional."},
+                       "needed_for": "helm_* (self-hosted APIM or AM on kind) and hybrid_* (Cloud hybrid gateway on kind); optional."},
         "apim_stack": {"ready": docker_ok, "needs": "Docker only (public images).",
                        "latest_version": apim.resolve_version("latest")[0],
                        "next_steps": next_steps or ["ready — call apim_up()"]},

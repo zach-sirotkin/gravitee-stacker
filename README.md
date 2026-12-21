@@ -347,6 +347,33 @@ helm_down(volumes=True)                         # delete the cluster and its dat
   `apim_up`; written base64 into a mode-600 values file, never printed.
 - The Terraform tools take `backend="helm"` to target a kind instance.
 
+### Kubernetes: Access Management on kind (`helm_*`, `product="am"`)
+
+The same `helm_*` tools stand up **AM** with the official `graviteeio/am` chart — pass `product="am"`
+to every call. Gateway / management API / console on **8092 / 8093 / 8094** (coexist bands +20000,
++40000), Mongo only. Chart version = AM version, **AM 4.0+**. Console login `admin/adminadmin`.
+
+```
+helm_up(product="am", version="4.14.2", values_file="./customer-am-values.yaml")
+helm_wait(product="am")
+helm_logs("api", product="am")               # gateway | api | ui | mongo
+helm_upgrade(product="am", values_file=…)    # edit values → re-apply → helm_wait
+helm_down(product="am")                      # stop (data kept) · volumes=True deletes
+```
+
+- Cluster `stacker-am[-<instance>]`, namespace `am`, release `gravitee-am`. APIM and AM instances
+  are separate (`helm_up()` and `helm_up(product="am")` run side by side; their ports don't clash).
+- **Fixed ports without the chart's help:** the AM chart's Services can't pin a `nodePort`, so
+  stacker leaves them ClusterIP and adds its own NodePort Services (`stacker-am-gateway|api|ui`)
+  selecting the chart's pods. Your values can change anything else.
+- Base values point every Mongo user (management, oauth2, gateway **and `dataPlanes`**) at the
+  in-cluster Mongo — without `dataPlanes`, 4.10+ charts aim the data plane at the removed
+  replicaset subchart host. The UI's `baseURL`, `api.gateway.url` and (4.14+) `console.*.url`
+  are set to the localhost ports, so console login works across the separate origins.
+- **Resume quirk (handled):** after a node restart every pod starts at once; if AM's management API
+  can't reach Mongo it stops its services but the JVM keeps running, so it would sit ~5 min until the
+  startup probe kills it. Resume pings Mongo first, then restarts the AM deployments (~80 s).
+
 ### Kubernetes: Next-Gen Cloud hybrid gateway on kind (`hybrid_*`)
 
 Reproduce **Next-Gen Cloud hybrid** customers: a gateway on your machine connected to **your own**
