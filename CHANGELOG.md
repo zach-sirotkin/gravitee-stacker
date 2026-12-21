@@ -4,6 +4,24 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] — 2026-12-21
+
+### Added
+- **`helm_*` — self-hosted APIM on a local kind cluster with the official Helm chart.**
+  `helm_up` / `helm_wait` / `helm_status` / `helm_list` / `helm_logs` / `helm_upgrade` / `helm_down`.
+  Reproduce Kubernetes/Helm customers and test their values (`values_file` layered on stacker's base
+  values). One kind cluster per instance on the same coexist port bands as `apim_up`; background
+  provisioning with a readiness-aware wait; stop keeps data (persistent volumes), `volumes=True`
+  deletes the cluster. Chart version = APIM version, APIM 4.1+. The chart's Bitnami subcharts stay off
+  (official Mongo/Elasticsearch images instead); locally cached images are preloaded into the node
+  (works around `kind load` failing on Docker Desktop's containerd store). Up-records persist to disk.
+- **`backend="helm"` on `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` / `apim_tf_seed`.**
+- `config_status` treats running stacker kind clusters as up; `doctor` reports kind/helm/kubectl.
+
+Verified end to end on 4.14.16: up → healthy (~2.5 min) → Terraform seed (gateway 200 with key / 401
+without) → stop → resume → seeded API still served → `helm_upgrade` with a values file applied →
+delete (tf state reset).
+
 ## [0.12.0] — 2026-12-21
 
 ### Added

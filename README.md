@@ -309,6 +309,44 @@ Packs ship in the wheel and use core resources only, so they re-seed any fresh s
   gone. Your `.tf` config is the durable, version-independent definition: re-apply it onto each
   fresh stack. `config_status` inventories TF state and flags it stale.
 
+### Kubernetes: self-hosted APIM on kind (`helm_*`)
+
+Reproduce customers who run Gravitee on **Kubernetes with Helm** — and test **their Helm values** —
+on a local [kind](https://kind.sigs.k8s.io) cluster with the official `graviteeio/apim` chart. No
+Gravitee Cloud needed.
+
+```
+helm_up(version="4.12.47", values_file="./customer-values.yaml")   # background provision
+helm_wait()                                     # returns the moment every deployment is ready
+apim_tf_seed(backend="helm")                    # optional: seed demo APIs via the Automation API
+helm_upgrade(values_file="./customer-values.yaml")  # edit values → re-apply → helm_wait
+helm_down()                                     # stop (data kept); helm_up resumes it
+helm_down(volumes=True)                         # delete the cluster and its data
+```
+
+| Tool | What it does |
+|---|---|
+| `helm_up` | Provisions in the background: kind cluster → preload cached images → Mongo/Elasticsearch → `helm install`. `values_file` is layered on top of stacker's base values, so yours win. Resumes a stopped cluster. |
+| `helm_wait` | Blocks until every deployment is ready **and** the host ports answer; fails fast with the provisioning log tail. |
+| `helm_status` / `helm_list` | Health, per-deployment readiness, version, URLs / all stacker kind instances. |
+| `helm_logs` | `gateway`, `api`, `ui`, `portal`, `mongo` or `elasticsearch` logs. |
+| `helm_upgrade` | Re-apply a (changed) values file, or move to another chart/APIM version, on a running cluster. |
+| `helm_down` | Stop the cluster (data kept, ports freed) or `volumes=True` to delete it. |
+
+- **One kind cluster per instance** (`stacker-apim`, `stacker-apim-<instance>`; namespace `apim`,
+  release `gravitee-apim`). kind binds host ports when a cluster is created, so per-instance clusters
+  use the same coexist bands as `apim_up` (8082-8085, +20000, +40000) and free them when stopped —
+  they never block your compose stacks. Use `kubectl --context kind-stacker-apim -n apim …` directly.
+- **Chart version = APIM version**, APIM **4.1+** (older charts can't pin NodePorts).
+- **No Bitnami.** The chart's Bitnami MongoDB/Elasticsearch subcharts stay off (their images are no
+  longer pullable); official `mongo:6.0` and `elasticsearch:8.8.1` run as plain manifests on
+  persistent volumes, so data survives a stop/resume.
+- **Fast re-runs:** images already in your local Docker are preloaded into the node (`kind load` fails
+  on Docker Desktop's containerd store, so stacker exports just your platform). Others are pulled.
+- Needs `docker`, `kind`, `helm`, `kubectl` (`doctor` checks). License: optional, same lookup as
+  `apim_up`; written base64 into a mode-600 values file, never printed.
+- The Terraform tools take `backend="helm"` to target a kind instance.
+
 ### Quick-setup configs (`quicksetup_*`)
 
 The APIM repo ships ~two dozen ready-made compose configs under `docker/quick-setup/`

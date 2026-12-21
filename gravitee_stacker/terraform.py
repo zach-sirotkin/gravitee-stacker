@@ -26,7 +26,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from . import apim, runner
+from . import apim, helm, runner
 
 MIN_TF = (1, 9)  # the gravitee-io/apim provider requires Terraform / OpenTofu 1.9+
 _GENERATED_TF = "_stacker_provider.tf"  # our generated provider block (never treated as user config)
@@ -194,7 +194,7 @@ def _staged_config_text(sdir: Path) -> str:
 
 
 # ── run ──────────────────────────────────────────────────────────────────────
-def run(instance: str, action: str, config_dir: Optional[str] = None) -> dict:
+def run(instance: str, action: str, config_dir: Optional[str] = None, backend: str = "compose") -> dict:
     """Run a terraform action ('plan' | 'apply' | 'destroy') against a running APIM instance.
 
     Generates the provider for the instance, stages the user's config, inits, then runs the
@@ -204,21 +204,25 @@ def run(instance: str, action: str, config_dir: Optional[str] = None) -> dict:
     if not ok:
         return {"status": "unavailable", "reason": "toolchain", "message": tmsg}
 
-    rec = apim._rec_for(instance)
-    if rec is None or not (apim.is_up_running(instance) or apim.stack_running(rec.variant, instance)):
-        return {"status": "not_running", "instance": instance,
-                "message": f"APIM instance '{instance}' isn't running — start it first (apim_up)."}
+    if backend == "helm":   # self-hosted APIM on kind (helm_up)
+        t = helm.tf_target(instance)
+        if not t["ok"]:
+            return {"status": "not_running", "instance": instance, "backend": backend, "message": t["message"]}
+        version, project, url = t["version"], t["project"], t["server_url"]
+    else:
+        rec = apim._rec_for(instance)
+        if rec is None or not (apim.is_up_running(instance) or apim.stack_running(rec.variant, instance)):
+            return {"status": "not_running", "instance": instance,
+                    "message": f"APIM instance '{instance}' isn't running — start it first (apim_up)."}
+        version, project, url = rec.version, apim.project_for(rec.variant, instance), automation_url(instance)
 
-    version = rec.version
     constraint = provider_constraint_for(version)
     if constraint is None:
         return {"status": "unavailable", "reason": "version", "instance": instance, "apim_version": version,
                 "message": f"Automation API/Terraform isn't available on APIM {version} (floor is 4.9). "
                            "Use a newer stack for TF-driven config."}
 
-    project = apim.project_for(rec.variant, instance)
     sdir = state_dir(project)
-    url = automation_url(instance)
     _write_provider(sdir, url, constraint)
 
     staged = _stage_config(sdir, config_dir)

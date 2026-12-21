@@ -16,10 +16,11 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from . import am, apim, gamma, plugins, quicksetup, runner, terraform
+from . import am, apim, gamma, helm, plugins, quicksetup, runner, terraform
 
 mcp = FastMCP("gravitee-stacker")
 
@@ -764,7 +765,7 @@ def apim_config(instance: str = "default", action: str = "show", full: bool = Fa
 
 
 @mcp.tool()
-def apim_tf_plan(instance: str = "default", config_dir: str = "") -> dict:
+def apim_tf_plan(instance: str = "default", config_dir: str = "", backend: str = "compose") -> dict:
     """Preview (terraform plan) a declarative config against a running APIM via the Automation API.
 
     Terraform here is SEED / DECLARE, not continuous reconcile: use it to stand up a scenario
@@ -777,12 +778,14 @@ def apim_tf_plan(instance: str = "default", config_dir: str = "") -> dict:
     4.9/4.10→0.5.x; <4.9 is unsupported) and warns about resources that need a newer APIM (portals
     ≥4.13, authorization ≥4.14, MCP ≥4.13). State lives in <project>/tf/ and is reset when the
     instance's volumes are wiped. (This is platform CONTENT; apim_config is platform SETTINGS.)
+    `backend="helm"` targets a kind instance from helm_up instead of a compose one (all apim_tf_*
+    tools take it).
     """
-    return terraform.run(instance, "plan", config_dir or None)
+    return terraform.run(instance, "plan", config_dir or None, backend)
 
 
 @mcp.tool()
-def apim_tf_apply(instance: str = "default", config_dir: str = "") -> dict:
+def apim_tf_apply(instance: str = "default", config_dir: str = "", backend: str = "compose") -> dict:
     """Apply a declarative config to a running APIM via the Automation API (terraform apply).
 
     Creates/updates the resources in `config_dir`'s `.tf` files on the live stack (runs an implicit
@@ -791,21 +794,22 @@ def apim_tf_apply(instance: str = "default", config_dir: str = "") -> dict:
     console; run apim_tf_plan first to see what it will change. Never auto-runs on up. See
     apim_tf_plan for provider auto-selection, version gating, and state lifecycle.
     """
-    return terraform.run(instance, "apply", config_dir or None)
+    return terraform.run(instance, "apply", config_dir or None, backend)
 
 
 @mcp.tool()
-def apim_tf_destroy(instance: str = "default", config_dir: str = "") -> dict:
+def apim_tf_destroy(instance: str = "default", config_dir: str = "", backend: str = "compose") -> dict:
     """Destroy the Terraform-managed resources on a running APIM (terraform destroy).
 
     Removes what a prior apim_tf_apply created, from the tracked state. `config_dir` is optional
     (the last-applied config is already staged in <project>/tf/); pass it to re-sync first.
     """
-    return terraform.run(instance, "destroy", config_dir or None)
+    return terraform.run(instance, "destroy", config_dir or None, backend)
 
 
 @mcp.tool()
-def apim_tf_seed(instance: str = "default", pack: str = "demo", action: str = "apply") -> dict:
+def apim_tf_seed(instance: str = "default", pack: str = "demo", action: str = "apply",
+                 backend: str = "compose") -> dict:
     """Apply a BUNDLED Terraform seed pack to a running APIM — ready-made platform content.
 
     This is the fast way to populate a fresh stack with realistic data (the thing a raw stack
@@ -822,7 +826,7 @@ def apim_tf_seed(instance: str = "default", pack: str = "demo", action: str = "a
     if pd is None:
         return {"status": "error", "message": f"unknown pack '{pack}'.",
                 "available_packs": terraform.list_packs()}
-    return terraform.run(instance, "plan" if action == "plan" else "apply", str(pd))
+    return terraform.run(instance, "plan" if action == "plan" else "apply", str(pd), backend)
 
 
 @mcp.tool()
@@ -2058,6 +2062,195 @@ def stack_preflight(kind: str = "apim", version: str = "latest", variant: str = 
     }
 
 
+# ── Self-hosted APIM on kind via Helm (helm_*) ────────────────────────────────
+def _helm_view(instance: str) -> dict:
+    s = helm.status(instance)
+    return {k: v for k, v in s.items() if v is not None}
+
+
+@mcp.tool()
+def helm_up(version: str = "latest", instance: str = "default", values_file: str = "",
+            license: str = "") -> dict:
+    """Stand up SELF-HOSTED APIM on a local kind cluster with the official Helm chart (background).
+
+    Use this to reproduce customers who run Gravitee on Kubernetes/Helm — and, with `values_file`,
+    to test THEIR Helm values: your file is layered on top of stacker's base values (-f), so it
+    wins. Each instance gets its own kind cluster (`stacker-apim[-<instance>]`, namespace `apim`,
+    release `gravitee-apim`) on the same coexist port bands as apim_up (8082-8085, +20000, …).
+
+    Provisioning runs in the BACKGROUND (create cluster -> preload cached images -> Mongo/ES ->
+    helm install): this returns at once with status "starting" — then call helm_wait. Re-running on
+    a STOPPED cluster resumes it (data kept). Chart version == APIM version; APIM >= 4.1. No Gravitee
+    Cloud needed. The chart's Bitnami Mongo/Elasticsearch subcharts stay off (unpullable); official
+    images run instead. License: optional, same lookup as apim_up (`~/.gravitee/license.key`).
+    Needs docker, kind, helm and kubectl (doctor checks them).
+    """
+    miss = helm.missing_tools()
+    if miss:
+        return {"status": "blocked", "message": f"missing tool(s): {miss} — install them (e.g. brew install {' '.join(miss)})."}
+    err = runner.docker_running_error()
+    if err:
+        return {"status": "blocked", "message": err}
+    node, rec = helm.node_state(instance), helm.load(instance)
+    if node == "running":
+        return {"status": "already_running", **_helm_view(instance),
+                "message": "already up — helm_status for health, helm_upgrade to change values, "
+                           "helm_down to stop."}
+    if node == "stopped" and rec:
+        if version not in ("", "latest") and version != rec.version:
+            return {"status": "blocked", "message": f"instance '{instance}' is a STOPPED {rec.version} cluster. "
+                    f"Resume it with helm_up(instance='{instance}') then helm_upgrade(version=…), or "
+                    f"helm_down(instance='{instance}', volumes=True) for a fresh {version}."}
+        busy = runner.ports_in_use(list(helm.host_ports(rec.offset).values()))
+        if busy:
+            return {"status": "blocked", "message": f"can't resume: host port(s) {busy} are now held by "
+                    "something else (a compose stack?). Free them or helm_down(volumes=True)."}
+        rec = helm.launch(instance, rec.version, rec.offset, None, rec.values_file, resume=True)
+        return {"status": "resuming", "instance": instance, "version": rec.version,
+                "urls": helm.urls_for(rec.offset), "log_path": str(helm.log_path(instance)),
+                "next": f"Call helm_wait(instance='{instance}')."}
+    if rec:  # record but no cluster: it was deleted outside stacker
+        helm.forget(instance)
+
+    resolved, verr = helm.resolve_version(version)
+    if verr:
+        return {"status": "blocked", "message": verr}
+    vf = None
+    if values_file:
+        p = Path(values_file).expanduser()
+        if not p.is_file():
+            return {"status": "blocked", "message": f"values_file not found: {p}"}
+        vf = str(p.resolve())
+    offset = helm.allocate_offset(instance)
+    if offset is None:
+        return {"status": "blocked", "message": "no free host-port band (8082-8085 / +20000 / +40000) — "
+                "stop a stack first (helm_list / apim_list)."}
+    license_path, license_src = helm.license_path_for(license)
+    project = helm.project_for(instance)
+    _clear_ephemeral_config(project)     # fresh cluster: no leftovers
+    terraform.reset_state(project)       # fresh cluster = fresh data, so any old tf state is stale
+    rec = helm.launch(instance, resolved, offset, license_path, vf, resume=False)
+    return {"status": "starting", "instance": instance, "version": resolved,
+            "cluster": rec.cluster, "kube_context": helm.kube_context(instance), "namespace": helm.NAMESPACE,
+            "mode": "coexist" if offset else "canonical", "port_offset": offset,
+            "urls": helm.urls_for(offset), "values_file": vf,
+            "license": {"mounted": bool(license_path), "source": license_src},
+            "log_path": str(helm.log_path(instance)),
+            "next": f"Call helm_wait(instance='{instance}') — first run of a version takes a few minutes "
+                    "(cluster create + images); cached images are preloaded."}
+
+
+@mcp.tool()
+def helm_wait(instance: str = "default", timeout_seconds: int = 900, poll_seconds: int = 5) -> dict:
+    """Block until a kind/Helm APIM instance is healthy (every deployment ready), then return.
+
+    Returns early on failure (the provisioning job failed — log_tail says where), or if the cluster
+    is stopped/absent. `timeout_seconds` is a ceiling, not a sleep. Don't wrap this in a sleep loop.
+    """
+    t0 = time.time()
+    while True:
+        s = helm.status(instance)
+        if s["overall"] in ("healthy", "failed", "stopped", "down"):
+            break
+        if time.time() - t0 > timeout_seconds:
+            break
+        time.sleep(max(1, poll_seconds))
+    out = {k: v for k, v in s.items() if v is not None}
+    out["waited_seconds"] = int(time.time() - t0)
+    out["status"] = {"healthy": "ready"}.get(s["overall"], s["overall"])
+    return out
+
+
+@mcp.tool()
+def helm_status(instance: str = "default") -> dict:
+    """Status of a kind/Helm APIM instance: overall verdict, node state, per-deployment readiness,
+    version, port offset and URLs (plus the provisioning log tail while starting/failed)."""
+    return _helm_view(instance)
+
+
+@mcp.tool()
+def helm_list() -> dict:
+    """List kind/Helm APIM instances stacker knows about, plus any running stacker-apim* clusters."""
+    rows = [{"instance": i, **{k: helm.status(i)[k] for k in ("overall", "version", "cluster", "urls")}}
+            for i in helm.known_instances()]
+    tracked = {r["cluster"] for r in rows}
+    untracked = sorted(helm.running_clusters() - tracked)
+    return {"status": "ok", "count": len(rows), "instances": rows, "untracked_running_clusters": untracked or None}
+
+
+@mcp.tool()
+def helm_logs(component: str, instance: str = "default", lines: int = 100) -> dict:
+    """Tail logs for one component of a kind/Helm APIM instance:
+    gateway, api (management API), ui (console), portal, mongo, elasticsearch."""
+    if component not in helm.LOG_TARGETS:
+        return {"status": "invalid_component", "valid": sorted(helm.LOG_TARGETS)}
+    p = helm.logs(instance, component, lines)
+    return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
+            "component": component, "logs": p.stdout or p.stderr}
+
+
+@mcp.tool()
+def helm_upgrade(instance: str = "default", values_file: str = "", version: str = "") -> dict:
+    """Re-apply Helm values (and optionally a different chart/APIM version) to a RUNNING kind instance.
+
+    The Helm equivalent of apim_config apply: edit your values file, call this, then helm_wait.
+    `values_file` replaces the one recorded at helm_up (omit to re-apply it). Changing `version` on
+    existing data can hit migrations (downgrades especially) — helm_down(volumes=True) + helm_up for
+    a clean one.
+    """
+    rec = helm.load(instance)
+    if rec is None or helm.node_state(instance) != "running":
+        return {"status": "not_running", "message": f"kind instance '{instance}' isn't running — helm_up first."}
+    vf = None
+    if values_file:
+        p = Path(values_file).expanduser()
+        if not p.is_file():
+            return {"status": "blocked", "message": f"values_file not found: {p}"}
+        vf = str(p.resolve())
+    preloaded = None
+    if version and version != rec.version:
+        resolved, verr = helm.resolve_version(version)
+        if verr:
+            return {"status": "blocked", "message": verr}
+        version = resolved
+        preloaded = helm.preload_images(instance, version)
+    p = helm.upgrade(instance, vf, version or None)
+    if p.returncode == 0:
+        if vf:
+            rec.values_file = vf
+        if version:
+            rec.version = version
+        helm.record(rec)
+    return {"status": "upgrading" if p.returncode == 0 else "error", "instance": instance,
+            "version": rec.version, "values_file": rec.values_file, "preloaded": preloaded,
+            "output_tail": (p.stdout + p.stderr)[-1500:],
+            "next": f"Call helm_wait(instance='{instance}')."}
+
+
+@mcp.tool()
+def helm_down(instance: str = "default", volumes: bool = False) -> dict:
+    """Stop a kind/Helm APIM instance. Default: STOP the cluster (data kept, host ports freed;
+    helm_up resumes it). volumes=True: DELETE the cluster and its data (and its Terraform state)."""
+    node, rec = helm.node_state(instance), helm.load(instance)
+    project = helm.project_for(instance)
+    if node == "absent":
+        if rec:
+            helm.forget(instance)
+        return {"status": "ok", "instance": instance, "message": "no cluster (already gone)."}
+    if volumes:
+        p = helm.delete(instance)
+        helm.forget(instance)
+        _clear_ephemeral_config(project)
+        terraform.reset_state(project)
+        action = "deleted"
+    else:
+        p = helm.stop(instance)
+        action = "stopped (data kept — helm_up resumes it)"
+    return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
+            "cluster": helm.cluster_name(instance), "action": action,
+            "output": (p.stdout + p.stderr)[-800:]}
+
+
 @mcp.tool()
 def config_status(prune: bool = False) -> dict:
     """Inventory the per-project config files and say which stacks are actually deployed.
@@ -2080,7 +2273,7 @@ def config_status(prune: bool = False) -> dict:
     """
     moved = runner.migrate_config_layout()
     base = runner.config_dir()
-    running = runner.running_compose_projects()
+    running = runner.running_compose_projects() | helm.running_clusters()
 
     projects, pruned = [], []
     for d in sorted(p for p in base.iterdir() if p.is_dir()):
@@ -2169,6 +2362,7 @@ def doctor() -> dict:
                           "for enterprise features — OSS works without it.")
 
     tf_ok, tf_detail = terraform.toolchain_ok()
+    k8s_missing = helm.missing_tools()
 
     return {
         "docker": {"ok": docker_ok, "detail": docker_err or "running"},
@@ -2177,6 +2371,8 @@ def doctor() -> dict:
         "terraform": {"ok": tf_ok, "detail": tf_detail,
                       "needed_for": "apim_tf_* (declarative config via the Automation API); "
                                     "optional — only for TF-driven seeding, APIM >= 4.9."},
+        "kubernetes": {"ok": not k8s_missing, "missing": k8s_missing or None,
+                       "needed_for": "helm_* (self-hosted APIM on a local kind cluster); optional."},
         "apim_stack": {"ready": docker_ok, "needs": "Docker only (public images).",
                        "latest_version": apim.resolve_version("latest")[0],
                        "next_steps": next_steps or ["ready — call apim_up()"]},
