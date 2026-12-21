@@ -114,6 +114,7 @@ mongodb + elasticsearch + gateway + management-api + console + portal) on ports
 | `apim_status`        | Overall verdict + per-service health, pinned version, variant, features, project, and URLs. Takes `instance`. |
 | `apim_config`        | View + tweak the rendered `gravitee_*` config overrides on a running instance — `show` writes an editable `~/.gravitee/stacker-config/<project>/override.yml`, `apply` recreates to make edits live, `reset` reverts; `full=True` also dumps the hidden gravitee.yml defaults. See [Config](#config-see--tweak-the-rendered-values). |
 | `apim_license`       | Show the enterprise license entitlements (tier/packs/features/expiry) loaded on a running instance — read from the mgmt-api node endpoint. A disabled EE feature usually means its pack isn't in `packs` (entitlement gap, not a mount problem). |
+| `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` | **Declarative config via Terraform + the Management API Automation endpoint** — point at a folder of `.tf` resource files (the `gravitee-io/apim` provider is generated for you) to stand up APIs/apps/subscriptions. Seed/declare, not continuous reconcile: `plan` first (shows drift), then `apply`. Auto-selects the provider version for the running APIM and gates versions. See [Terraform](#terraform-declarative-config-seed--declare). |
 | `apim_wait`          | **Block until the stack is actually healthy, then return at once** — the readiness-aware alternative to sleeping in a loop after `apim_up`. Returns the moment `overall` flips to healthy; fails fast on a crashed launcher (`failed`) or nothing running (`down`). `timeout_seconds` is a safety ceiling (raise it for a first-ever pull), not a fixed wait. |
 | `apim_list`          | Tracked APIM instances + status/version/features/URLs — **plus** `other_stacks_on_apim_ports` (quick-setups or untracked stacks actually holding 8082–8085; run-records alone are unreliable, so prefer `stack_preflight` for real occupancy). |
 | `apim_down`          | `docker compose down` (volumes preserved). `volumes=true` → `down -v` (wipe data, e.g. for a clean version downgrade). Takes `instance`.                                        |
@@ -268,6 +269,33 @@ subfolders automatically on startup.)
   tidy up — the file list alone isn't a deployment ledger.
 - Gravitee resolves config at **startup**, so "on the fly" means edit → recreate (fast), not a
   live hot-reload.
+
+### Terraform: declarative config (seed / declare)
+
+Stand up **platform content** — APIs, applications, subscriptions, docs — on a running stack
+declaratively, via the official [`gravitee-io/apim`](https://registry.terraform.io/providers/gravitee-io/apim)
+Terraform provider talking to the Management API's Automation endpoint:
+
+```
+apim_tf_plan(config_dir="./my-apis")     # preview (shows drift) — always run this first
+apim_tf_apply(config_dir="./my-apis")    # create/update the resources on the live stack
+apim_tf_destroy()                        # remove what it created
+```
+
+- **`config_dir` holds your resource `.tf` files only** — the provider block (server URL + auth)
+  is generated for you and wired to the instance's actual mgmt port (coexist-safe).
+- **Seed / declare, not continuous reconcile.** Apply once to set up a scenario, then interact
+  with the stack normally. Re-applying reconciles to the HCL, so it *reverts* changes you made by
+  hand in the console — that's why `plan` (drift) comes first and nothing auto-applies on up.
+- This is platform **content**; `apim_config` is platform **settings**. Different layers.
+- **Version-aware** (same idea as plugin-compat): stacker auto-selects the provider version for
+  the running APIM (4.12+ → 1.2.x, 4.11 → 1.0.x, 4.9/4.10 → 0.5.x), **floor-gates APIM < 4.9**
+  (Automation API isn't available), and warns about resources that need a newer APIM (portals
+  ≥ 4.13, authorization ≥ 4.14, MCP ≥ 4.13). Needs Terraform/OpenTofu ≥ 1.9 (`doctor` checks it).
+- **State is data-bound.** The tfstate lives in `~/.gravitee/stacker-config/<project>/tf/` and is
+  **reset when the instance's volumes are wiped** (`apim_down -v`) — the Mongo data it maps to is
+  gone. Your `.tf` config is the durable, version-independent definition: re-apply it onto each
+  fresh stack. `config_status` inventories TF state and flags it stale.
 
 ### Quick-setup configs (`quicksetup_*`)
 

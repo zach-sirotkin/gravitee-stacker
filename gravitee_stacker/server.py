@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 from mcp.server.fastmcp import FastMCP
 
-from . import am, apim, gamma, plugins, quicksetup, runner
+from . import am, apim, gamma, plugins, quicksetup, runner, terraform
 
 mcp = FastMCP("gravitee-stacker")
 
@@ -745,6 +745,47 @@ def apim_config(instance: str = "default", action: str = "show", full: bool = Fa
 
 
 @mcp.tool()
+def apim_tf_plan(instance: str = "default", config_dir: str = "") -> dict:
+    """Preview (terraform plan) a declarative config against a running APIM via the Automation API.
+
+    Terraform here is SEED / DECLARE, not continuous reconcile: use it to stand up a scenario
+    (APIs, applications, subscriptions…), then interact with the stack normally. `config_dir` is a
+    folder of your resource `.tf` files (the `gravitee-io/apim` PROVIDER block is generated for you —
+    don't include one). Always run this before apim_tf_apply: it shows the drift, so a revert of any
+    change you made in the console is never silent.
+
+    Stacker auto-selects the provider version for the running APIM (4.12+→1.2.x, 4.11→1.0.x,
+    4.9/4.10→0.5.x; <4.9 is unsupported) and warns about resources that need a newer APIM (portals
+    ≥4.13, authorization ≥4.14, MCP ≥4.13). State lives in <project>/tf/ and is reset when the
+    instance's volumes are wiped. (This is platform CONTENT; apim_config is platform SETTINGS.)
+    """
+    return terraform.run(instance, "plan", config_dir or None)
+
+
+@mcp.tool()
+def apim_tf_apply(instance: str = "default", config_dir: str = "") -> dict:
+    """Apply a declarative config to a running APIM via the Automation API (terraform apply).
+
+    Creates/updates the resources in `config_dir`'s `.tf` files on the live stack (runs an implicit
+    plan first; output included). SEED/DECLARE — apply once to set up the scenario, then interact.
+    NOTE: re-applying reconciles to the HCL, so it will REVERT changes you made by hand in the
+    console; run apim_tf_plan first to see what it will change. Never auto-runs on up. See
+    apim_tf_plan for provider auto-selection, version gating, and state lifecycle.
+    """
+    return terraform.run(instance, "apply", config_dir or None)
+
+
+@mcp.tool()
+def apim_tf_destroy(instance: str = "default", config_dir: str = "") -> dict:
+    """Destroy the Terraform-managed resources on a running APIM (terraform destroy).
+
+    Removes what a prior apim_tf_apply created, from the tracked state. `config_dir` is optional
+    (the last-applied config is already staged in <project>/tf/); pass it to re-sync first.
+    """
+    return terraform.run(instance, "destroy", config_dir or None)
+
+
+@mcp.tool()
 def apim_list() -> dict:
     """List tracked APIM instances (for coexist) with their status — PLUS what's actually
     running on Docker.
@@ -780,7 +821,10 @@ def apim_down(instance: str = "default", timeout_seconds: int = 180, volumes: bo
     variant = apim.current_variant(instance)
     result = apim.run_down(timeout_seconds, variant, instance, apim.current_features(instance), volumes)
     apim.forget_up(instance)
-    _clear_ephemeral_config(apim.project_for(variant, instance))
+    project = apim.project_for(variant, instance)
+    _clear_ephemeral_config(project)
+    if volumes:
+        terraform.reset_state(project)  # data-bound: wiping Mongo invalidates the tfstate
     if result["timed_out"]:
         return {"status": "timeout", "instance": instance, "message": f"down exceeded {timeout_seconds}s.",
                 "stdout_tail": (result["stdout"] or "")[-2000:],
@@ -1999,12 +2043,18 @@ def config_status(prune: bool = False) -> dict:
         override = (d / "override.yml").is_file()
         snap = (d / "compose-snapshot.yml").is_file()
         dumps = sorted(f.name for f in d.iterdir() if f.name.endswith(".gravitee.yml"))
+        tf_state = (d / "tf" / "terraform.tfstate").is_file()
         stale = snap and not up
+        stale_tf = tf_state and not up   # tfstate is data-bound; a down project's state is stale
         if stale and prune:
             (d / "compose-snapshot.yml").unlink(missing_ok=True)
             pruned.append(f"{project}/compose-snapshot.yml")
             snap = stale = False
-        if prune and not override and not snap and not dumps:
+        if stale_tf and prune:
+            terraform.reset_state(project)
+            pruned.append(f"{project}/tf/")
+            tf_state = stale_tf = False
+        if prune and not override and not snap and not dumps and not tf_state:
             try:
                 d.rmdir()
                 continue
@@ -2016,6 +2066,8 @@ def config_status(prune: bool = False) -> dict:
             "override": override,        # editable config (kept regardless of state)
             "snapshot": snap,            # read-only; present ⇒ should be up
             "stale_snapshot": stale,     # present but stack is down → cleanup candidate
+            "tf_state": tf_state,        # terraform state (data-bound: valid only while up)
+            "stale_tf_state": stale_tf,  # present but stack is down → stale, cleanup candidate
             "gravitee_yaml_dumps": dumps,
         })
 
@@ -2023,6 +2075,8 @@ def config_status(prune: bool = False) -> dict:
     legacy_flat = sorted(f.name for f in base.iterdir()
                          if f.is_file() and f.name.endswith(".yml"))
     stale_ct = sum(1 for p in projects if p["stale_snapshot"])
+    stale_tf_ct = sum(1 for p in projects if p["stale_tf_state"])
+    total_stale = stale_ct + stale_tf_ct
     return {
         "status": "ok",
         "config_dir": str(base),
@@ -2030,15 +2084,16 @@ def config_status(prune: bool = False) -> dict:
         "summary": {"total": len(projects),
                     "up": sum(1 for p in projects if p["state"] == "up"),
                     "down": sum(1 for p in projects if p["state"] == "down"),
-                    "stale_snapshots": stale_ct},
+                    "stale_snapshots": stale_ct,
+                    "stale_tf_states": stale_tf_ct},
         "pruned": pruned or None,
         "migrated": moved or None,
         "legacy_flat_files": legacy_flat or None,
-        "note": ("A `compose-snapshot.yml` should exist only for an UP project (written on up, deleted "
-                 "on down). `override.yml` is your editable config and is kept regardless. "
-                 + (f"{stale_ct} stale snapshot(s) — call config_status(prune=True) to remove."
-                    if stale_ct and not prune else
-                    "Nothing stale." if not stale_ct else f"Pruned {len(pruned)}.")),
+        "note": ("A `compose-snapshot.yml` and a `tf/` state should exist only for an UP project. "
+                 "`override.yml` is your editable config and the `.gravitee.yml` dumps are kept regardless. "
+                 + (f"{total_stale} stale item(s) — call config_status(prune=True) to remove."
+                    if total_stale and not prune else
+                    "Nothing stale." if not total_stale else f"Pruned {len(pruned)}.")),
     }
 
 
@@ -2061,10 +2116,15 @@ def doctor() -> dict:
         next_steps.append(f"(optional) drop a Gravitee license at {apim.DEFAULT_LICENSE_PATH} "
                           "for enterprise features — OSS works without it.")
 
+    tf_ok, tf_detail = terraform.toolchain_ok()
+
     return {
         "docker": {"ok": docker_ok, "detail": docker_err or "running"},
         "license": {"found": bool(lic_path),
                     "path": lic_path or str(apim.DEFAULT_LICENSE_PATH), "source": lic_src},
+        "terraform": {"ok": tf_ok, "detail": tf_detail,
+                      "needed_for": "apim_tf_* (declarative config via the Automation API); "
+                                    "optional — only for TF-driven seeding, APIM >= 4.9."},
         "apim_stack": {"ready": docker_ok, "needs": "Docker only (public images).",
                        "latest_version": apim.resolve_version("latest")[0],
                        "next_steps": next_steps or ["ready — call apim_up()"]},

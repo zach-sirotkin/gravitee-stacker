@@ -4,6 +4,23 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] — 2026-12-21
+
+### Added
+- **Terraform automation (`apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy`) — declarative
+  config via the Management API's Automation endpoint.** Point a tool at a folder of resource
+  `.tf` files (the `gravitee-io/apim` provider block is generated for you) to stand up APIs,
+  applications, subscriptions, etc. on a running stack. Positioned as **seed / declare**, not
+  continuous reconcile: `plan` shows drift before any `apply`, and nothing is auto-applied on up.
+  - **Auto-selects the provider version** for the running APIM (4.12+→1.2.x, 4.11→1.0.x,
+    4.9/4.10→0.5.x) and **floor-gates** APIM <4.9 with a clean message; warns about resources
+    that need a newer APIM (portals ≥4.13, authorization ≥4.14, MCP ≥4.13).
+  - **State is data-bound:** kept in `~/.gravitee/stacker-config/<project>/tf/` and **reset when
+    the instance's volumes are wiped** (`apim_down -v`), since the Mongo data it maps to is gone.
+    Your `.tf` config is the durable, version-independent definition — re-apply onto a fresh stack.
+  - `doctor` reports the `terraform` toolchain; `config_status` inventories TF state and flags it
+    stale (present but its stack is down); shared `TF_PLUGIN_CACHE_DIR` avoids per-project downloads.
+
 ## [0.10.4] — 2026-11-17
 
 ### Fixed

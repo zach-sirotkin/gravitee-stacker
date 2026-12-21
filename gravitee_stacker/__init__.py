@@ -6,4 +6,4 @@ a generic runner for any official ``docker/quick-setup/*`` config. Everything ru
 Docker Compose; bring-ups are backgrounded and surfaced through two-signal status.
 """
 
-__version__ = "0.10.4"
+__version__ = "0.11.0"
