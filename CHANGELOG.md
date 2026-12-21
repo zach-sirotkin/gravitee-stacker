@@ -16,11 +16,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (official Mongo/Elasticsearch images instead); locally cached images are preloaded into the node
   (works around `kind load` failing on Docker Desktop's containerd store). Up-records persist to disk.
 - **`backend="helm"` on `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` / `apim_tf_seed`.**
+- **`hybrid_*` — a Next-Gen Cloud hybrid gateway on kind, connected to YOUR Gravitee Cloud.**
+  `hybrid_up` / `hybrid_wait` / `hybrid_status` / `hybrid_logs` / `hybrid_down`. Requires your own
+  Cloud account, the hybrid gateway's Cloud token (from a file → a Kubernetes Secret, never printed)
+  and license; nothing is bundled. Gateway + Redis only; `gateway_port` must match an HTTP domain
+  registered on the gateway in Cloud. Readiness reports `cloud: connected` from `/_node/health`.
 - `config_status` treats running stacker kind clusters as up; `doctor` reports kind/helm/kubectl.
 
 Verified end to end on 4.14.16: up → healthy (~2.5 min) → Terraform seed (gateway 200 with key / 401
 without) → stop → resume → seeded API still served → `helm_upgrade` with a values file applied →
 delete (tf state reset).
+Hybrid verified live against Gravitee Cloud on 4.12.17: healthy in ~1.5 min, license + 14 APIs
+synced from Cloud, Cloud reporter started, `cloud: connected` → delete.
 
 ## [0.12.0] — 2026-12-21
 

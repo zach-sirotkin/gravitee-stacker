@@ -2105,7 +2105,7 @@ def helm_up(version: str = "latest", instance: str = "default", values_file: str
         if busy:
             return {"status": "blocked", "message": f"can't resume: host port(s) {busy} are now held by "
                     "something else (a compose stack?). Free them or helm_down(volumes=True)."}
-        rec = helm.launch(instance, rec.version, rec.offset, None, rec.values_file, resume=True)
+        rec = helm.launch(instance, rec.version, None, rec.values_file, resume=True, offset=rec.offset)
         return {"status": "resuming", "instance": instance, "version": rec.version,
                 "urls": helm.urls_for(rec.offset), "log_path": str(helm.log_path(instance)),
                 "next": f"Call helm_wait(instance='{instance}')."}
@@ -2129,7 +2129,7 @@ def helm_up(version: str = "latest", instance: str = "default", values_file: str
     project = helm.project_for(instance)
     _clear_ephemeral_config(project)     # fresh cluster: no leftovers
     terraform.reset_state(project)       # fresh cluster = fresh data, so any old tf state is stale
-    rec = helm.launch(instance, resolved, offset, license_path, vf, resume=False)
+    rec = helm.launch(instance, resolved, license_path, vf, resume=False, offset=offset)
     return {"status": "starting", "instance": instance, "version": resolved,
             "cluster": rec.cluster, "kube_context": helm.kube_context(instance), "namespace": helm.NAMESPACE,
             "mode": "coexist" if offset else "canonical", "port_offset": offset,
@@ -2170,9 +2170,10 @@ def helm_status(instance: str = "default") -> dict:
 
 @mcp.tool()
 def helm_list() -> dict:
-    """List kind/Helm APIM instances stacker knows about, plus any running stacker-apim* clusters."""
-    rows = [{"instance": i, **{k: helm.status(i)[k] for k in ("overall", "version", "cluster", "urls")}}
-            for i in helm.known_instances()]
+    """List stacker kind instances (self-hosted APIM from helm_up and Cloud hybrid gateways from
+    hybrid_up), plus any running stacker-* clusters it has no record for."""
+    rows = [{"instance": i, **{k: helm.status(i, prof)[k] for k in ("profile", "overall", "version", "cluster", "urls")}}
+            for prof in helm.PROFILES for i in helm.known_instances(prof)]
     tracked = {r["cluster"] for r in rows}
     untracked = sorted(helm.running_clusters() - tracked)
     return {"status": "ok", "count": len(rows), "instances": rows, "untracked_running_clusters": untracked or None}
@@ -2182,8 +2183,8 @@ def helm_list() -> dict:
 def helm_logs(component: str, instance: str = "default", lines: int = 100) -> dict:
     """Tail logs for one component of a kind/Helm APIM instance:
     gateway, api (management API), ui (console), portal, mongo, elasticsearch."""
-    if component not in helm.LOG_TARGETS:
-        return {"status": "invalid_component", "valid": sorted(helm.LOG_TARGETS)}
+    if component not in helm.PROFILES["apim"]["logs"]:
+        return {"status": "invalid_component", "valid": sorted(helm.PROFILES["apim"]["logs"])}
     p = helm.logs(instance, component, lines)
     return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
             "component": component, "logs": p.stdout or p.stderr}
@@ -2248,6 +2249,138 @@ def helm_down(instance: str = "default", volumes: bool = False) -> dict:
         action = "stopped (data kept — helm_up resumes it)"
     return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
             "cluster": helm.cluster_name(instance), "action": action,
+            "output": (p.stdout + p.stderr)[-800:]}
+
+
+# ── Next-Gen Cloud HYBRID gateway on kind (hybrid_*) ──────────────────────────
+@mcp.tool()
+def hybrid_up(cloud_token_file: str, version: str = "latest", instance: str = "default",
+              gateway_port: int = 8082, license: str = "", values_file: str = "") -> dict:
+    """Run a NEXT-GEN CLOUD HYBRID GATEWAY on a local kind cluster, connected to YOUR Gravitee Cloud.
+
+    Requirements (nothing is bundled with stacker — use your own Cloud account):
+      - a Gravitee Next-Gen Cloud account with a hybrid gateway created in it;
+      - that gateway's Cloud token saved to a file (Cloud console → Gateways → your hybrid gateway →
+        Cloud Tokens → Generate; it is shown once) — pass its path as `cloud_token_file`;
+      - its license key (same page) — saved as ~/.gravitee/license.key, or pass `license=<path>`.
+    Only the gateway runs here (control plane disabled) plus a Redis for rate limiting; APIs, plans and
+    subscriptions sync from Cloud and analytics report to Cloud. The token goes from your file straight
+    into a Kubernetes Secret and is never written elsewhere or printed.
+
+    `gateway_port` MUST match an HTTP domain registered on that gateway in Cloud (e.g. localhost:8082):
+    the gateway rejects any other Host with "No context-path matches the request URI". Use the same
+    `version` as your Cloud control plane. The gateway's internal API is on gateway_port + 10000.
+    Use for Cloud-connection issues (token, sync, Cloud reporting); for pure config repros apim_up /
+    helm_up are faster. Background: returns "starting" → hybrid_wait.
+    """
+    miss = helm.missing_tools()
+    if miss:
+        return {"status": "blocked", "message": f"missing tool(s): {miss} — install them (e.g. brew install {' '.join(miss)})."}
+    err = runner.docker_running_error()
+    if err:
+        return {"status": "blocked", "message": err}
+    node, rec = helm.node_state(instance, "hybrid"), helm.load(instance, "hybrid")
+    if node == "running":
+        return {"status": "already_running", **_hybrid_view(instance)}
+    if node == "stopped" and rec:
+        busy = runner.ports_in_use(list(helm.ports_of(rec).values()))
+        if busy:
+            return {"status": "blocked", "message": f"can't resume: host port(s) {busy} are in use. Free them "
+                    "or hybrid_down(volumes=True)."}
+        rec = helm.launch(instance, rec.version, None, rec.values_file, resume=True, profile="hybrid",
+                          gateway_port=rec.gateway_port)
+        return {"status": "resuming", "instance": instance, "version": rec.version, "urls": helm.urls_of(rec),
+                "next": f"Call hybrid_wait(instance='{instance}')."}
+    if rec:
+        helm.forget(instance, "hybrid")
+
+    tok = Path(cloud_token_file).expanduser() if cloud_token_file else None
+    if not tok or not tok.is_file() or tok.stat().st_size == 0:
+        return {"status": "blocked", "message": "cloud_token_file is required and must be a non-empty file "
+                "holding your hybrid gateway's Cloud token (Gravitee Cloud → Gateways → <gateway> → Cloud Tokens)."}
+    license_path, license_src = helm.license_path_for(license)
+    if not license_path:
+        return {"status": "blocked", "message": "a license is required for a Cloud hybrid gateway — copy it from "
+                "your hybrid gateway's page in Gravitee Cloud to ~/.gravitee/license.key, or pass license=<path>."}
+    resolved, verr = helm.resolve_version(version)
+    if verr:
+        return {"status": "blocked", "message": verr}
+    vf = None
+    if values_file:
+        p = Path(values_file).expanduser()
+        if not p.is_file():
+            return {"status": "blocked", "message": f"values_file not found: {p}"}
+        vf = str(p.resolve())
+    busy = runner.ports_in_use([gateway_port, gateway_port + helm.INTERNAL_PORT_SHIFT])
+    if busy:
+        return {"status": "blocked", "message": f"host port(s) {busy} are in use (a compose or kind stack?). "
+                "Stop it, or pick another gateway_port that is registered as an HTTP domain in Cloud."}
+    rec = helm.launch(instance, resolved, license_path, vf, resume=False, profile="hybrid",
+                      gateway_port=gateway_port, token_file=str(tok.resolve()))
+    return {"status": "starting", "instance": instance, "version": resolved, "cluster": rec.cluster,
+            "kube_context": helm.kube_context(instance, "hybrid"), "urls": helm.urls_of(rec),
+            "license": {"mounted": True, "source": license_src}, "values_file": vf,
+            "log_path": str(helm.log_path(instance, "hybrid")),
+            "reminders": [f"localhost:{gateway_port} must be an HTTP domain registered on this gateway in "
+                          "Gravitee Cloud, or every call 404s with 'No context-path matches'.",
+                          "Match the version to your Cloud control plane (shown in the Cloud console)."],
+            "next": f"Call hybrid_wait(instance='{instance}')."}
+
+
+def _hybrid_view(instance: str) -> dict:
+    return {k: v for k, v in helm.status(instance, "hybrid").items() if v is not None}
+
+
+@mcp.tool()
+def hybrid_wait(instance: str = "default", timeout_seconds: int = 900, poll_seconds: int = 5) -> dict:
+    """Block until the Cloud hybrid gateway is up, then report whether it is syncing from Cloud
+    (`cloud`: connected / NOT syncing, from the gateway's /_node/health). Fails fast on errors."""
+    t0 = time.time()
+    while True:
+        s = helm.status(instance, "hybrid")
+        if s["overall"] in ("healthy", "failed", "stopped", "down") or time.time() - t0 > timeout_seconds:
+            break
+        time.sleep(max(1, poll_seconds))
+    out = {k: v for k, v in s.items() if v is not None}
+    out["waited_seconds"] = int(time.time() - t0)
+    out["status"] = {"healthy": "ready"}.get(s["overall"], s["overall"])
+    return out
+
+
+@mcp.tool()
+def hybrid_status(instance: str = "default") -> dict:
+    """Status of a Cloud hybrid gateway on kind: readiness, version, URLs and its Cloud connection."""
+    return _hybrid_view(instance)
+
+
+@mcp.tool()
+def hybrid_logs(component: str = "gateway", instance: str = "default", lines: int = 100) -> dict:
+    """Tail the Cloud hybrid gateway's logs (`gateway` or `redis`)."""
+    if component not in helm.PROFILES["hybrid"]["logs"]:
+        return {"status": "invalid_component", "valid": sorted(helm.PROFILES["hybrid"]["logs"])}
+    p = helm.logs(instance, component, lines, "hybrid")
+    return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
+            "component": component, "logs": p.stdout or p.stderr}
+
+
+@mcp.tool()
+def hybrid_down(instance: str = "default", volumes: bool = False) -> dict:
+    """Stop the Cloud hybrid gateway's kind cluster (resumable), or volumes=True to delete it. The
+    gateway entry in Gravitee Cloud is untouched (it just shows disconnected)."""
+    node, rec = helm.node_state(instance, "hybrid"), helm.load(instance, "hybrid")
+    if node == "absent":
+        if rec:
+            helm.forget(instance, "hybrid")
+        return {"status": "ok", "instance": instance, "message": "no cluster (already gone)."}
+    if volumes:
+        p = helm.delete(instance, "hybrid")
+        helm.forget(instance, "hybrid")
+        action = "deleted"
+    else:
+        p = helm.stop(instance, "hybrid")
+        action = "stopped — hybrid_up resumes it"
+    return {"status": "ok" if p.returncode == 0 else "error", "instance": instance,
+            "cluster": helm.cluster_name(instance, "hybrid"), "action": action,
             "output": (p.stdout + p.stderr)[-800:]}
 
 
@@ -2372,7 +2505,7 @@ def doctor() -> dict:
                       "needed_for": "apim_tf_* (declarative config via the Automation API); "
                                     "optional — only for TF-driven seeding, APIM >= 4.9."},
         "kubernetes": {"ok": not k8s_missing, "missing": k8s_missing or None,
-                       "needed_for": "helm_* (self-hosted APIM on a local kind cluster); optional."},
+                       "needed_for": "helm_* (self-hosted APIM on kind) and hybrid_* (Cloud hybrid gateway on kind); optional."},
         "apim_stack": {"ready": docker_ok, "needs": "Docker only (public images).",
                        "latest_version": apim.resolve_version("latest")[0],
                        "next_steps": next_steps or ["ready — call apim_up()"]},

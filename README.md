@@ -347,6 +347,36 @@ helm_down(volumes=True)                         # delete the cluster and its dat
   `apim_up`; written base64 into a mode-600 values file, never printed.
 - The Terraform tools take `backend="helm"` to target a kind instance.
 
+### Kubernetes: Next-Gen Cloud hybrid gateway on kind (`hybrid_*`)
+
+Reproduce **Next-Gen Cloud hybrid** customers: a gateway on your machine connected to **your own**
+Gravitee Cloud. Only the gateway runs locally (plus Redis for rate limiting); APIs, plans and
+subscriptions sync from Cloud and analytics report to Cloud.
+
+**Requirements — nothing is bundled with stacker; use your own Cloud account:**
+1. A Gravitee **Next-Gen Cloud** account with a **hybrid gateway** created in it.
+2. That gateway's **Cloud token**, saved to a file (Cloud console → Gateways → your gateway → Cloud
+   Tokens → Generate; it is shown once). Keep it `chmod 600`.
+3. Its **license** (same page) — as `~/.gravitee/license.key` or `license=<path>`. Required.
+4. An **HTTP domain** registered on that gateway for `localhost:<gateway_port>` (e.g.
+   `http://localhost:8082`) — the gateway rejects any other Host with *No context-path matches*.
+
+```
+hybrid_up(cloud_token_file="~/secrets/cloud-token.txt", version="4.12.17", gateway_port=8082)
+hybrid_wait()          # ready + "cloud": "connected" once it syncs from Cloud
+hybrid_logs()          # gateway (or redis) logs: sync, deploys, Cloud reporter
+hybrid_down()          # stop (resumable) · hybrid_down(volumes=True) deletes the cluster
+```
+
+- Cluster `stacker-hybrid[-<instance>]`; gateway on `localhost:<gateway_port>`, its internal API on
+  `<gateway_port> + 10000` (`/_node`, basic `admin/adminadmin`). `values_file` is layered on top.
+- `hybrid_wait` / `hybrid_status` read the gateway's `/_node/health`: `cloud: connected` means the
+  management repository (Cloud sync) is healthy.
+- **Secrets:** the token goes from your file straight into a Kubernetes Secret — never into a values
+  file, never printed. Use the same `version` as your Cloud control plane.
+- For **classic hybrid** (gateway ↔ bridge, no Cloud) use the compose `bridge` feature instead; for
+  pure config repros `apim_up` / `helm_up` are faster.
+
 ### Quick-setup configs (`quicksetup_*`)
 
 The APIM repo ships ~two dozen ready-made compose configs under `docker/quick-setup/`
