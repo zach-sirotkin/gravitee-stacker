@@ -138,7 +138,7 @@ _TICKET_WORDS = re.compile(r"\b(ZD[- ]?\d+|ticket|repro)\b", re.I)
 
 
 def _is_ticket_repro(name: str, header: str) -> bool:
-    """Ticket-specific overlays (zd19089, kb15, bridge18229, 'Repro overlay for ZD-…') are listed by
+    """Ticket-specific overlays (e.g. zd12345, kb12, gw98765, or a header citing a ZD ticket) are listed by
     name only; the rest (otel, mtls, jemalloc, …) are general-purpose and described."""
     return bool(_TICKET.search(name) or _TICKET_WORDS.search(header))
 
