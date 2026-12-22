@@ -5,7 +5,7 @@ description = "MCP server that stands up and manages local Gravitee Docker stack
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
-authors = [{ name = "The Gravitee team", email = "zachary.sirotkin@graviteesource.com" }]
+authors = [{ name = "Zachary Sirotkin" }]
 keywords = ["mcp", "gravitee", "apim", "access-management", "kafka", "gamma", "docker", "devtools"]
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
