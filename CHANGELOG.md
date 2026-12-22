@@ -18,8 +18,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`backend="helm"` on `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` / `apim_tf_seed`.**
 - **AM on kind: `product="am"` on every `helm_*` tool** — the official `graviteeio/am` chart, AM 4.0+,
   gateway/management API/console on 8092/8093/8094 (+coexist bands), Mongo on a persistent volume,
-  stacker-owned NodePort Services (the AM chart can't pin nodePorts), `dataPlanes` pointed at the
-  in-cluster Mongo, console URLs wired for localhost. Resume pings Mongo before restarting AM (its
+  stacker-owned NodePort Services (the AM chart can't pin nodePorts), `mongo.uri` for every repository
+  and the default data plane (as documented), console URLs wired for localhost. Resume pings Mongo before restarting AM (its
   management API otherwise hangs ~5 min after a node restart).
 - **`hybrid_*` — a Next-Gen Cloud hybrid gateway on kind, connected to YOUR Gravitee Cloud.**
   `hybrid_up` / `hybrid_wait` / `hybrid_status` / `hybrid_logs` / `hybrid_down`. Requires your own

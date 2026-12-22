@@ -366,10 +366,14 @@ helm_down(product="am")                      # stop (data kept) · volumes=True 
 - **Fixed ports without the chart's help:** the AM chart's Services can't pin a `nodePort`, so
   stacker leaves them ClusterIP and adds its own NodePort Services (`stacker-am-gateway|api|ui`)
   selecting the chart's pods. Your values can change anything else.
-- Base values point every Mongo user (management, oauth2, gateway **and `dataPlanes`**) at the
-  in-cluster Mongo — without `dataPlanes`, 4.10+ charts aim the data plane at the removed
-  replicaset subchart host. The UI's `baseURL`, `api.gateway.url` and (4.14+) `console.*.url`
-  are set to the localhost ports, so console login works across the separate origins.
+- Base values follow the AM Helm docs: `mongo.uri` points every repository **and the default data
+  plane** at the in-cluster Mongo (a customer values file that sets `mongo.uri` moves all of them
+  together). The rendered config still shows the chart's default `host: mongo-mongodb-replicaset-headless`
+  next to it — harmless, `uri` wins. The UI's `baseURL`, `api.gateway.url` and (4.14+) `console.*.url`
+  point at the localhost ports, so console login works across the separate origins (the
+  management API's CORS / login-redirect allow-lists are open by default; the docs' production
+  hardening — `GRAVITEE_HTTP_CORS_ALLOWORIGIN`, `gravitee_http_login_allowredirecturls` — would
+  need the localhost console URL if a customer's values set them).
 - **Resume quirk (handled):** after a node restart every pod starts at once; if AM's management API
   can't reach Mongo it stops its services but the JVM keeps running, so it would sit ~5 min until the
   startup probe kills it. Resume pings Mongo first, then restarts the AM deployments (~80 s).
