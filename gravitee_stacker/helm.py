@@ -438,12 +438,23 @@ def _base_values(offset: int, license_path: Optional[str]) -> str:
         "  uri: mongodb://mongo:27017/gravitee?serverSelectionTimeoutMS=5000&connectTimeoutMS=5000&socketTimeoutMS=5000",
         "es:",
         "  endpoints: [http://elasticsearch:9200]",
+        "# The console bootstraps from the management API, which hands back installation.api.url —",
+        "# chart default https://apim.example.com (fine behind the docs' ingress, broken on localhost).",
+        "installation:",
+        "  api:",
+        f"    url: \"http://localhost:{hp['api']}\"",
+        "  standalone:",
+        "    console:",
+        f"      urls: [{{orgId: DEFAULT, url: \"http://localhost:{hp['ui']}/\"}}]",
+        "    portal:",
+        f"      urls: [{{envId: DEFAULT, url: \"http://localhost:{hp['portal']}/\"}}]",
     ]
     for comp, (nodeport, _h, _r, _i) in COMPONENTS.items():
         lines += [f"{comp}:", "  autoscaling: {enabled: false}", "  image: {pullPolicy: IfNotPresent}",
                   f"  service: {{type: NodePort, nodePort: {nodeport}}}"]
         if comp == "api":
             lines.append("  ingress: {management: {enabled: false}, portal: {enabled: false}}")
+            lines.append(f"  portalURL: \"http://localhost:{hp['portal']}\"   # portal links in emails")
         else:
             lines.append("  ingress: {enabled: false}")
         if comp == "ui":

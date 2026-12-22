@@ -16,6 +16,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (official Mongo/Elasticsearch images instead); locally cached images are preloaded into the node
   (works around `kind load` failing on Docker Desktop's containerd store). Up-records persist to disk.
 - **`backend="helm"` on `apim_tf_plan` / `apim_tf_apply` / `apim_tf_destroy` / `apim_tf_seed`.**
+- **Fix (pre-release): the APIM console on kind couldn't log in** — it bootstrapped to the chart default
+  `installation.api.url` (`https://apim.example.com`). Base values now set the installation API,
+  console and portal URLs (and `api.portalURL`) to the localhost ports. Found by comparing with the
+  APIM self-hosted Helm docs; console login + portal verified in a browser on 4.14.16.
 - **AM on kind: `product="am"` on every `helm_*` tool** — the official `graviteeio/am` chart, AM 4.0+,
   gateway/management API/console on 8092/8093/8094 (+coexist bands), Mongo on a persistent volume,
   stacker-owned NodePort Services (the AM chart can't pin nodePorts), `mongo.uri` for every repository

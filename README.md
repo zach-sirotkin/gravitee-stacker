@@ -346,6 +346,12 @@ helm_down(volumes=True)                         # delete the cluster and its dat
 - Needs `docker`, `kind`, `helm`, `kubectl` (`doctor` checks). License: optional, same lookup as
   `apim_up`; written base64 into a mode-600 values file, never printed.
 - The Terraform tools take `backend="helm"` to target a kind instance.
+- **localhost URLs:** the docs' Helm guide fronts everything with an ingress and real hostnames;
+  stacker uses NodePorts on localhost instead, so its base values set `installation.api.url`,
+  the standalone console/portal URLs and `api.portalURL` to the localhost ports. Without
+  `installation.api.url` the console bootstraps to the chart default `https://apim.example.com`
+  and shows "Management API unreachable". (Older 4.x consoles may still *display* the chart's
+  default gateway entrypoint; set it in Settings if it matters for a repro.)
 
 ### Kubernetes: Access Management on kind (`helm_*`, `product="am"`)
 
