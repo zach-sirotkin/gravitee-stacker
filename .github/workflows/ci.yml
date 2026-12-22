@@ -61,6 +61,27 @@ jobs:
           print(f"OK — {len(names)} tools, assets bundled")
           PY
 
+      - name: Capability catalog is complete and in sync
+        run: |
+          python - <<'PY'
+          import asyncio
+          from gravitee_stacker import am, apim, catalog, gamma
+          from gravitee_stacker.server import mcp
+          tools = {t.name: (t.description or "") for t in asyncio.run(mcp.list_tools())}
+          assert "stacker_capabilities" in tools
+          assert mcp.instructions and "stacker_capabilities" in mcp.instructions
+          for mod, up in ((apim, "apim_up"), (am, "am_up"), (gamma, "gamma_up")):
+              assert set(mod.FEATURES) == set(mod.FEATURE_INFO), f"{mod.__name__}: FEATURE_INFO out of sync"
+              for f in mod.FEATURES:
+                  assert f in tools[up], f"{up} docstring doesn't mention built-in feature {f!r}"
+                  assert f in mcp.instructions, f"server instructions miss feature {f!r}"
+          for t in catalog.DEPLOYMENT_TYPES:
+              entry = t["start"].split("(")[0].strip()
+              assert entry in tools, f"deployment type {t['id']} starts with unknown tool {entry}"
+          print("catalog OK")
+          PY
+          python -m gravitee_stacker.catalog --check-readme
+
       - name: Build wheel + install into a clean venv (distribution check)
         run: |
           python -m build --wheel

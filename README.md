@@ -1,35 +1,60 @@
 # gravitee-stacker
 
 An [MCP](https://modelcontextprotocol.io) server that stands up and manages local
-Gravitee Docker stacks from your AI assistant (Claude Code, Cursor, Claude Desktop) —
+Gravitee stacks (Docker Compose and Kubernetes) from your AI assistant (Claude Code, Cursor, Claude Desktop) —
 launch any release on command, run several at once, no hand-rolled compose files.
 
-- **Standalone APIM** (`apim_*`) — a self-contained API Management stack; **needs only
-  Docker**. Bases: `default` (OSS) and `kafka` (native-Kafka gateway), plus **composable
-  features** — layer `prometheus`, `redis-rate-limit`, `debug-logging`, … onto either base
-  and mix them freely (e.g. a Kafka stack *with* Prometheus scraping *and* Redis
-  rate-limiting), all coexist-safe.
-- **Verbose logging out of the box** — the `debug-logging` feature (gateway +
-  management-api at `DEBUG`) is applied to **every** deploy by default, since local stacks
-  exist to be debugged. Opt out per-deploy with `features=["-debug-logging"]`, or
-  machine-wide with `APIM_DEFAULT_FEATURES=""`.
-- **Plugin management** (`apim_plugin_*`) — search the Gravitee plugin **catalog**
-  (download.gravitee.io), check **which APIM version a plugin was built for**, list what's
-  already **bundled** in an image, and **add/remove** plugins on a running stack
-  (downloaded into `plugins-ext`, gateway reloaded — Gravitee's documented approach).
-- **Standalone AM** (`am_*`) — a self-contained Access Management stack; needs only Docker.
-- **Any official quick-setup** (`quicksetup_*`) — fetch and run any of the ~two dozen
-  upstream `docker/quick-setup/*` configs (mongodb, postgresql, keycloak, native-kafka,
-  opensearch, prometheus, …) on demand, with known-gotcha auto-fixes.
-- **Gamma platform** (`gamma_*`) — the full Gamma platform (Agent / Authorization /
-  Event / Edge Management on top of APIM) from a self-contained compose.
-- **See + tweak config** (`*_config`) — surface the rendered `gravitee_*` overrides on a
-  running stack as an editable file and apply changes on the fly (apim / am / gamma).
+It covers every way L2 meets Gravitee in the field — **Docker Compose** stacks (APIM incl.
+native Kafka, AM, the public Gamma platform, any official quick-setup), **Kubernetes via Helm** on
+a local kind cluster (APIM and AM, with the customer's own `values.yaml`), **classic hybrid**
+(gateway ↔ bridge, no Cloud) and **Next-Gen Cloud hybrid** (a local gateway joined to *your*
+Gravitee Cloud) — plus composable features, plugins, Terraform seeding, config tweaking and
+side-by-side instances. `debug-logging` is on for every APIM deploy by default (opt out with
+`features=["-debug-logging"]`).
 
-APIM, AM, and Gamma support **named instances** so you can run several stacks of the same
-kind at once — ports shift with the instance so they coexist. A guided-launch helper
-(`stack_preflight`) resolves the version, checks ports, and offers down-vs-coexist on a
-conflict.
+<!-- catalog:start (generated from gravitee_stacker/catalog.py — run `python -m gravitee_stacker.catalog --write-readme`) -->
+## At a glance
+
+**Deployment types** — what stacker can stand up:
+
+| Type | What | Use it for | Start with |
+|---|---|---|---|
+| `apim-compose` | Self-hosted APIM on Docker Compose (gateway, management API, console, portal, Mongo, ES). | Most APIM repros: config, policies, plugins, versions. Fastest path; needs only Docker. | `apim_up(version=…, features=[…])  →  apim_wait` |
+| `am-compose` | Self-hosted Access Management on Docker Compose (gateway, management API, console, Mongo, nginx). | AM repros: domains, IdPs, flows, MFA, OAuth/OIDC. | `am_up(version=…, features=[…])  →  am_wait` |
+| `gamma-compose` | The public Gravitee Gamma platform (Agent / Authorization / Event / Edge Management on APIM). | Gamma features: AI agents, MCP servers, AuthZ, event management. | `gamma_up(version=…, features=[…])  →  gamma_wait` |
+| `quick-setup` | Any official APIM docker/quick-setup/* config (keycloak, postgresql, opensearch, …) as shipped upstream. | Reproducing a customer who followed a specific upstream quick-setup. Prefer apim_up features to MIX capabilities. | `quicksetup_list(version) → quicksetup_up(name)` |
+| `apim-helm-kind` | Self-hosted APIM on a local kind cluster with the official graviteeio/apim Helm chart. | Kubernetes/Helm customers and testing THEIR values.yaml (values_file is layered on top). | `helm_up(version=…, values_file=…)  →  helm_wait` |
+| `am-helm-kind` | Access Management on kind with the official graviteeio/am Helm chart (AM 4.0+). | AM customers on Kubernetes/Helm; testing their AM values. | `helm_up(product="am", version=…, values_file=…)  →  helm_wait(product="am")` |
+| `classic-hybrid` | Classic hybrid: a data-plane gateway pulling config over HTTP from a bridge server. No Cloud needed. | Classic Cloud / bridge customers (gateway ↔ bridge sync, management.type=http). | `apim_up(features=["bridge"])  (EE license)` |
+| `nextgen-cloud-hybrid` | A Next-Gen Cloud HYBRID gateway on kind, connected to the USER'S OWN Gravitee Cloud. | Cloud-connection issues: token, sync, Cloud reporting. Needs the user's Cloud gateway token + license. | `hybrid_up(cloud_gateway="<name>")  →  hybrid_wait` |
+
+**Built-in features** — pass them in the up tool's `features` list (e.g. `apim_up(features=["mailpit", "prometheus"])`); they combine freely:
+
+| Product | Feature | What it adds | Host port | Notes |
+|---|---|---|---|---|
+| apim | `prometheus` | Prometheus scraping the gateway's /_node/metrics (Prometheus UI on host :9090). | 9090 | — |
+| apim | `redis-rate-limit` | Gateway rate-limit store moved to a bundled Redis (internal, no host port). | — | — |
+| apim | `debug-logging` | DEBUG logs from gateway + management API. ON BY DEFAULT; opt out with '-debug-logging'. | — | on by default |
+| apim | `alert-engine` | Gravitee Alert Engine wired to the gateway (EE license). Restart gateway once after a fresh volume. | 18072 | EE license |
+| apim | `mailpit` | Local SMTP capture (Mailpit): APIM email notifications + portal sign-up/reset mails land in a web UI on :8025. | 8025 | — |
+| apim | `bridge` | Classic-hybrid topology: gateway pulls config over HTTP from a bridge server (:18092) — no Cloud (EE license). | 18092 | EE license |
+| am | `mailpit` | Local SMTP capture (Mailpit) so registration / forgot-password / MFA-by-email flows work; web UI on :8029. | 8029 | — |
+| gamma | `mailpit` | Local SMTP capture (Mailpit) for platform emails; web UI on :8027. | 8027 | — |
+
+**Workflows** on a running stack:
+
+- **coexist** — Run several stacks at once: pass instance='<name>' (ports shift +20000/+40000). Ask the user before choosing coexist over stopping a conflicting stack — stack_preflight returns that choice.
+- **plugins** — apim_plugin_search / _info (built-for version) / _bundled / _add / _remove / _list — add catalog plugins to a running APIM.
+- **config** — apim_config / am_config / gamma_config — see and edit the rendered gravitee_* overrides on a running stack (compose snapshot written on every up; config_status inventories the files).
+- **terraform** — apim_tf_plan / _apply / _destroy / _seed — declarative config via the Automation API (compose or backend='helm'); seed packs give ready-made content.
+- **licenses** — apim_license / gamma_license — show entitlements on a running stack. License file: ~/.gravitee/license.key.
+- **alert-engine** — apim_alert_engine_fix, ae_log_level, ae_trigger_dump — for stacks with the alert-engine feature.
+- **health** — doctor (tooling), stack_preflight (ports/version before launch), `*_status` / `*_list` / `*_logs`.
+
+**Custom features:** anything not built in goes in `~/.gravitee/stacker-features/<product>-feature-<name>.yml` and is passed by `<name>` like a built-in (it survives upgrades and never ships with the tool).
+
+**How an assistant finds all this:** the server sends this map as its MCP *instructions* at connect time, and the `stacker_capabilities` tool returns the full catalog — including your own custom overlays — so a client uses a feature instead of hand-rolling, say, a mail server.
+<!-- catalog:end -->
 
 ## Quickstart
 

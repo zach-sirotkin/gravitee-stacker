@@ -33,6 +33,9 @@ DEFAULT_NGINX_PORT = 8086
 # nginx-port delta from the canonical 8086 — keeping coexisting instances conflict-free.
 FEATURES = ("mailpit",)
 _FEATURE_PORTS = {"mailpit": [("AM_MAILPIT_PORT", 8029)]}  # web UI; SMTP :1025 internal
+FEATURE_INFO = {  # single source for the capability catalog (see apim.FEATURE_INFO)
+    "mailpit": "Local SMTP capture (Mailpit) so registration / forgot-password / MFA-by-email flows work; web UI on :8029.",
+}
 
 
 def features_dir() -> Path:

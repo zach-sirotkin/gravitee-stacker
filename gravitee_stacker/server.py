@@ -21,9 +21,11 @@ from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-from . import am, apim, gamma, helm, plugins, quicksetup, runner, terraform
+from . import am, apim, catalog, gamma, helm, plugins, quicksetup, runner, terraform
 
-mcp = FastMCP("gravitee-stacker")
+# The instructions go to every client at connect time: the deployment types + built-in features,
+# generated from the code, so a client never hand-rolls something stacker already does.
+mcp = FastMCP("gravitee-stacker", instructions=catalog.instructions_text())
 
 # One-shot: migrate any legacy flat config files into per-project subfolders on startup, so an
 # upgraded install keeps finding each stack's override (which auto-layers onto compose). Idempotent
@@ -231,6 +233,10 @@ def apim_up(version: str = "latest", variant: str = "default", instance: str = "
             recreate: bool = False, license: str = "") -> dict:
     """Stand up a standalone Gravitee APIM stack (background, non-blocking).
 
+    Built-in features: prometheus, redis-rate-limit, debug-logging (default), alert-engine,
+    mailpit, bridge — plus the user's custom overlays. stacker_capabilities lists them all; use a
+    feature rather than adding containers yourself. (Kubernetes/Helm: helm_up. Cloud hybrid: hybrid_up.)
+
     Variants (the gateway BASE):
       * "default" (OSS): mongo + es + gateway + management-api + console + portal.
       * "kafka": the native-Kafka gateway stack (adds a KRaft broker + kafka-client;
@@ -251,6 +257,9 @@ def apim_up(version: str = "latest", variant: str = "default", instance: str = "
                              container (fixes what the ee-with-alert-engine quick-setup
                              can't). **Requires an EE license.** Alerts are still created
                              manually in the console.
+      * "mailpit"          — local SMTP capture: APIM email notifications and portal sign-up /
+                             password-reset mails are delivered to Mailpit (web UI on host
+                             port 8025). Use this instead of adding a mail server yourself.
       * "bridge"           — CLASSIC-HYBRID topology: the gateway becomes a data plane that
                              pulls its config over HTTP from a dedicated bridge-server
                              gateway (management.type=http), like a Classic Cloud customer's
@@ -1218,6 +1227,11 @@ def am_up(version: str = "latest", instance: str = "default", port: int = 0, fea
           pull: bool = True, recreate: bool = False, down_conflicting: bool = False) -> dict:
     """Stand up a standalone Gravitee Access Management (AM) stack (background).
 
+    Built-in features: mailpit (local SMTP capture — registration, forgot-password and
+    MFA-by-email flows; web UI on :8029) — plus the user's custom overlays (stacker_capabilities
+    lists them). Use the feature rather than adding a mail server yourself. AM on Kubernetes/Helm:
+    helm_up(product="am").
+
     Self-contained stack (nginx + mongo + gateway + management-api + console). Only
     nginx is published to the host. Poll `am_status(instance)` (the management API is
     slow to become ready, so wait for overall: healthy).
@@ -1461,6 +1475,9 @@ def gamma_up(version: str = "latest", instance: str = "default", features: list 
              pull: bool = True, recreate: bool = False, down_conflicting: bool = False,
              license: str = "") -> dict:
     """Stand up the PUBLIC, self-contained Gravitee Gamma platform (background, non-blocking).
+
+    Built-in features: mailpit (local SMTP capture; web UI on :8027) — plus the user's custom
+    overlays (stacker_capabilities lists them). Use the feature rather than adding a mail server.
 
     Runs the customer-facing docker-compose from the Gravitee docs — PUBLIC Docker Hub images
     (graviteeio/*, graviteeio/gamma-ui), NO ACR login, and NO license required (Agent Management
@@ -2552,6 +2569,21 @@ def config_status(prune: bool = False) -> dict:
                     if total_stale else
                     f"Pruned {len(pruned)}." if pruned else "Nothing stale.")),
     }
+
+@mcp.tool()
+def stacker_capabilities(product: str = "") -> dict:
+    """START HERE when unsure what stacker can do. Returns every deployment type (compose APIM / AM /
+    Gamma, official quick-setups, APIM and AM on kind via Helm, classic hybrid via the bridge
+    feature, Next-Gen Cloud hybrid), every BUILT-IN feature per product with its ports and license
+    needs, the user's CUSTOM feature overlays (~/.gravitee/stacker-features), and the workflow
+    tools (plugins, config, Terraform, licenses, coexist).
+
+    Check this before adding a service or overlay yourself — e.g. mail capture is the built-in
+    `mailpit` feature on APIM, AM and Gamma; Prometheus, Redis rate limiting, Alert Engine and the
+    classic-hybrid bridge are built in too. `product` filters to apim | am | gamma.
+    """
+    return {"status": "ok", **catalog.catalog(product)}
+
 
 @mcp.tool()
 def doctor() -> dict:

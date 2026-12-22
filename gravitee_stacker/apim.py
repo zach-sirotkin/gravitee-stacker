@@ -61,6 +61,17 @@ _FEATURE_PORTS = {
     "bridge": [("APIM_BRIDGE_PORT", 18092)],          # classic-hybrid bridge server (/_bridge)
 }
 
+# One-line description per built-in feature — the SINGLE SOURCE for the capability catalog,
+# the MCP server instructions and the README check (a CI test fails if a FEATURES entry lacks one).
+FEATURE_INFO = {
+    "prometheus": "Prometheus scraping the gateway's /_node/metrics (Prometheus UI on host :9090).",
+    "redis-rate-limit": "Gateway rate-limit store moved to a bundled Redis (internal, no host port).",
+    "debug-logging": "DEBUG logs from gateway + management API. ON BY DEFAULT; opt out with '-debug-logging'.",
+    "alert-engine": "Gravitee Alert Engine wired to the gateway (EE license). Restart gateway once after a fresh volume.",
+    "mailpit": "Local SMTP capture (Mailpit): APIM email notifications + portal sign-up/reset mails land in a web UI on :8025.",
+    "bridge": "Classic-hybrid topology: gateway pulls config over HTTP from a bridge server (:18092) — no Cloud (EE license).",
+}
+
 # Feature-level gotchas surfaced on apim_up (when the feature is layered on) + referenced
 # by quicksetup for the AE case. Curated from live end-to-end testing.
 FEATURE_GOTCHAS = {

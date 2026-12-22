@@ -47,6 +47,9 @@ _PORTS = [
 # instance offset (see _FEATURE_PORTS) so they coexist.
 FEATURES = ("mailpit",)
 _FEATURE_PORTS = {"mailpit": [("GAMMA_MAILPIT_PORT", 8027)]}  # web UI; SMTP :1025 internal
+FEATURE_INFO = {  # single source for the capability catalog (see apim.FEATURE_INFO)
+    "mailpit": "Local SMTP capture (Mailpit) for platform emails; web UI on :8027.",
+}
 
 
 def features_dir() -> Path:

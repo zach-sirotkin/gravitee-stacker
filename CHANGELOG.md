@@ -7,6 +7,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.13.0] — 2026-12-21
 
 ### Added
+- **Discoverability: clients now know every deployment type and feature up front.**
+  - The server sends a capability map as its **MCP instructions** (deployment types, built-in
+    features per product, workflows, and the rule "use a feature, don't hand-roll a service").
+  - New **`stacker_capabilities`** tool: the full catalog, including your custom overlays in
+    `~/.gravitee/stacker-features` (general-purpose ones described, ticket repros by name).
+  - One source of truth: `FEATURE_INFO` per product + `gravitee_stacker/catalog.py`. The README's
+    new **At a glance** section is generated from it, and CI fails if the README, the server
+    instructions or an up-tool docstring drifts from the code.
+  - Fix: `apim_up`'s feature list never mentioned **`mailpit`** (so clients set up mail capture by
+    hand); `am_up` / `gamma_up` now lead with their built-in features too.
 - **`helm_*` — self-hosted APIM on a local kind cluster with the official Helm chart.**
   `helm_up` / `helm_wait` / `helm_status` / `helm_list` / `helm_logs` / `helm_upgrade` / `helm_down`.
   Reproduce Kubernetes/Helm customers and test their values (`values_file` layered on stacker's base
