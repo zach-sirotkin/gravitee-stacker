@@ -2321,7 +2321,7 @@ def helm_down(instance: str = "default", volumes: bool = False, product: str = "
 # ── Next-Gen Cloud HYBRID gateway on kind (hybrid_*) ──────────────────────────
 @mcp.tool()
 def hybrid_up(cloud_gateway: str = "", version: str = "latest", instance: str = "default",
-              gateway_port: int = 9082, license: str = "", values_file: str = "",
+              gateway_port: int = 7082, license: str = "", values_file: str = "",
               gamma: bool = False, cloud_token_file: str = "") -> dict:
     """Run a NEXT-GEN CLOUD HYBRID GATEWAY on a local kind cluster, connected to YOUR Gravitee Cloud.
 
@@ -2340,9 +2340,9 @@ def hybrid_up(cloud_gateway: str = "", version: str = "latest", instance: str = 
 
     LONG-LIVED: the hybrid gateway is the user's standing connection to Cloud, not a disposable repro
     stack — it is NOT part of "down all stacks" (hybrid_down refuses without confirm=True). Default
-    port 9082 sits outside every stacker band, so APIM/AM stacks never collide with it.
+    port 7082 sits outside every stacker band, so APIM/AM stacks never collide with it.
 
-    `gateway_port` MUST match an HTTP domain registered on that gateway in Cloud (e.g. localhost:9082):
+    `gateway_port` MUST match an HTTP domain registered on that gateway in Cloud (e.g. localhost:7082):
     the gateway rejects any other Host with "No context-path matches the request URI". Use the same
     `version` as your Cloud control plane. The gateway's internal API is on gateway_port + 10000.
 

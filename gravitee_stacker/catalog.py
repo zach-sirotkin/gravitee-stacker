@@ -72,7 +72,7 @@ DEPLOYMENT_TYPES = [
         "id": "nextgen-cloud-hybrid",
         "what": "A Next-Gen Cloud HYBRID gateway on kind, connected to the USER'S OWN Gravitee Cloud.",
         "use_for": "The user's standing Cloud data plane + Cloud-connection issues (token, sync, reporting). Long-lived: "
-                   "not part of 'down all stacks'. Needs the user's Cloud gateway token + license; default port 9082.",
+                   "not part of 'down all stacks'. Needs the user's Cloud gateway token + license; default port 7082.",
         "start": 'hybrid_up(cloud_gateway="<name>")  →  hybrid_wait',
         "product": "apim",
     },

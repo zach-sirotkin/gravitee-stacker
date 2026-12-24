@@ -26,7 +26,7 @@ side-by-side instances. `debug-logging` is on for every APIM deploy by default (
 | `apim-helm-kind` | Self-hosted APIM on a local kind cluster with the official graviteeio/apim Helm chart. | Kubernetes/Helm customers and testing THEIR values.yaml (values_file is layered on top). | `helm_up(version=…, values_file=…)  →  helm_wait` |
 | `am-helm-kind` | Access Management on kind with the official graviteeio/am Helm chart (AM 4.0+). | AM customers on Kubernetes/Helm; testing their AM values. | `helm_up(product="am", version=…, values_file=…)  →  helm_wait(product="am")` |
 | `classic-hybrid` | Classic hybrid: a data-plane gateway pulling config over HTTP from a bridge server. No Cloud needed. | Classic Cloud / bridge customers (gateway ↔ bridge sync, management.type=http). | `apim_up(features=["bridge"])  (EE license)` |
-| `nextgen-cloud-hybrid` | A Next-Gen Cloud HYBRID gateway on kind, connected to the USER'S OWN Gravitee Cloud. | The user's standing Cloud data plane + Cloud-connection issues (token, sync, reporting). Long-lived: not part of 'down all stacks'. Needs the user's Cloud gateway token + license; default port 9082. | `hybrid_up(cloud_gateway="<name>")  →  hybrid_wait` |
+| `nextgen-cloud-hybrid` | A Next-Gen Cloud HYBRID gateway on kind, connected to the USER'S OWN Gravitee Cloud. | The user's standing Cloud data plane + Cloud-connection issues (token, sync, reporting). Long-lived: not part of 'down all stacks'. Needs the user's Cloud gateway token + license; default port 7082. | `hybrid_up(cloud_gateway="<name>")  →  hybrid_wait` |
 
 **Built-in features** — pass them in the up tool's `features` list (e.g. `apim_up(features=["mailpit", "prometheus"])`); they combine freely:
 
@@ -420,9 +420,10 @@ create a **dedicated hybrid gateway for stacker** (one-time, ~1 minute) so it ne
 gateway with anything else:
 
 1. Gravitee Cloud → Dashboard → **Deploy Gateway** → **Hybrid Gateway** → pick an environment.
-2. **HTTP Domains:** add `localhost:9082` — *no protocol* (the console rejects `http://`). 9082 is
-   stacker's default hybrid port, outside every APIM/AM port band, so the gateway never blocks a
-   repro stack. (Any other port works if you register it and pass `gateway_port=`.)
+2. **HTTP Domains:** add `localhost:7082` — *no protocol* (the console rejects `http://`). 7082 is
+   stacker's default hybrid port (internal API on 17082): outside every APIM/AM port band and the
+   Kafka ports (9091–9096), so the gateway never blocks a repro stack. (Any other port works if you
+   register it and pass `gateway_port=`.)
 3. **Generate Installation Details** → copy the **Cloud Token** and **License Key** (shown once) to:
    ```
    ~/.gravitee/cloud/<name>.token          # e.g. stacker-local.token     chmod 600
