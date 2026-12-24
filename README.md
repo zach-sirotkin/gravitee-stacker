@@ -44,7 +44,7 @@ side-by-side instances. `debug-logging` is on for every APIM deploy by default (
 **Workflows** on a running stack:
 
 - **lifecycle** — apim_down / am_down / gamma_down / quicksetup_down / helm_down stop a stack (data kept; volumes=True wipes it) — hybrid_down needs confirm=True. helm_upgrade re-applies values or changes version on kind. apim_latest_version / am_latest_version resolve the newest release.
-- **coexist** — Run several stacks at once: pass instance='<name>' (ports shift +20000/+40000). Ask the user before choosing coexist over stopping a conflicting stack — stack_preflight returns that choice.
+- **coexist** — Run several stacks at once: pass instance='<name>' (ports shift +20000/+40000). Ask the user before choosing coexist over stopping a conflicting stack — stack_preflight returns that choice. Compose and kind stacks share host ports; a port_conflict reply names the holder and how to free it (stop_with) — down_conflicting only stops compose stacks.
 - **plugins** — apim_plugin_search / _info (built-for version) / _bundled / _add / _remove / _list — add catalog plugins to a running APIM.
 - **config** — apim_config / am_config / gamma_config — see and edit the rendered gravitee_* overrides on a running stack (compose snapshot written on every up; config_status inventories the files).
 - **terraform** — apim_tf_plan / _apply / _destroy / _seed — declarative config via the Automation API (compose or backend='helm'); seed packs give ready-made content.
@@ -662,6 +662,10 @@ Canonical host ports; named instances shift by **+20000 / +40000** (feature port
 - Stacks on the *same* band collide (APIM, Gamma and APIM-on-kind all use 8082–8085) — run them
   side by side as named `instance`s, see [Running multiple stacks](#running-multiple-stacks-at-once-generalized-coexist).
 - A stopped kind cluster frees its ports; `*_up` resumes it.
+- Compose and kind stacks share these host ports. On a conflict every `*_up` names the holder (compose
+  project, kind cluster, container or process) with a `stop_with` hint and never starts into a taken
+  port. `down_conflicting=true` only stops compose stacks — a kind cluster is stopped with `helm_down`,
+  and the hybrid gateway is never stopped to make room.
 
 Runtime state (up-process metadata + `up.log`, per stack) lives in this project's `.run/`
 (gitignored).

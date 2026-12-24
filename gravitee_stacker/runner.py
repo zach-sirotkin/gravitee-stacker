@@ -163,6 +163,55 @@ def docker_total_memory_gib() -> Optional[float]:
         return None
 
 
+def _kind_stop_hint(cluster: str) -> str:
+    """How to free a port held by a kind cluster, by stacker naming convention."""
+    for prefix, product in (("stacker-apim", "apim"), ("stacker-am", "am")):
+        if cluster == prefix or cluster.startswith(prefix + "-"):
+            inst = cluster[len(prefix) + 1:] or "default"
+            prod = "" if product == "apim" else ', product="am"'
+            return f"stacker kind {product.upper()} cluster — stop it with helm_down(instance='{inst}'{prod})"
+    if cluster == "stacker-hybrid" or cluster.startswith("stacker-hybrid-"):
+        return ("the user's LONG-LIVED Cloud hybrid gateway — do not stop it to make room; use another "
+                "instance/port band instead")
+    return f"a kind cluster stacker doesn't manage — the user can stop it with: docker stop {cluster}-control-plane"
+
+
+def port_holder(port: int) -> Optional[dict]:
+    """Who holds a host port: a compose project, a kind cluster, another container, or a non-Docker
+    process. `project` is the compose project name for compose holders (what down_conflicting can
+    stop) and a descriptive label otherwise; `stop_with` says how to free the port."""
+    ids = subprocess.run(["docker", "ps", "-q", "--filter", f"publish={port}"],
+                         capture_output=True, text=True, timeout=15)
+    for cid in ids.stdout.split():
+        insp = subprocess.run(
+            ["docker", "inspect", "--format",
+             '{{.Name}}\t{{index .Config.Labels "com.docker.compose.project"}}\t'
+             '{{index .Config.Labels "io.x-k8s.kind.cluster"}}', cid],
+            capture_output=True, text=True, timeout=15)
+        parts = (insp.stdout.rstrip("\n").split("\t") + ["", "", ""])[:3]
+        name, project, cluster = parts[0].lstrip("/") or cid, parts[1], parts[2]
+        if project:
+            return {"port": port, "container": name, "project": project, "holder": "compose",
+                    "stop_with": f"compose project '{project}' — its *_down tool, or down_conflicting=true"}
+        if cluster:
+            return {"port": port, "container": name, "project": f"(kind cluster {cluster})", "holder": "kind",
+                    "cluster": cluster, "stop_with": _kind_stop_hint(cluster)}
+        return {"port": port, "container": name, "project": f"(container {name})", "holder": "container",
+                "stop_with": f"a standalone container — the user can stop it with: docker stop {name}"}
+    r = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True, text=True, timeout=10)
+    rows = [ln.split() for ln in r.stdout.splitlines()[1:] if ln.strip()]
+    if rows:
+        cmd, pid = rows[0][0], rows[0][1]
+        return {"port": port, "container": None, "project": f"(process {cmd} pid {pid})", "holder": "process",
+                "stop_with": f"a non-Docker process ({cmd}, pid {pid}) — the user must stop it"}
+    return None
+
+
+def non_compose_holders(conflicts: list[dict]) -> list[dict]:
+    """Conflicts down_conflicting can't resolve (anything that isn't a compose project)."""
+    return [c for c in conflicts if c.get("holder", "compose") != "compose"]
+
+
 def ports_in_use(ports: list[int]) -> list[int]:
     """Which of these host ports currently have a LISTEN socket."""
     busy = []

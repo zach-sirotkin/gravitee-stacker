@@ -36,6 +36,19 @@ except Exception:
     pass
 
 
+def _unresolvable_conflicts(conflicts: list, what: str) -> Optional[dict]:
+    """down_conflicting can only stop COMPOSE stacks. If a kind cluster, another container or a
+    non-Docker process holds a port, stop here (nothing stopped, nothing started) and say how to free it."""
+    bad = runner.non_compose_holders([c for c in conflicts if c])
+    if not bad:
+        return None
+    return {"status": "port_conflict",
+            "message": (f"{what} was NOT started (nothing was stopped): port(s) {sorted({c['port'] for c in bad})} "
+                        f"are held by {sorted({c['project'] for c in bad})}, which down_conflicting can't stop — "
+                        "it only stops compose stacks. Ask the user: free them as described in stop_with, or "
+                        "run a named instance to coexist."),
+            "conflicts": bad, "stop_with": sorted({c["stop_with"] for c in bad})}
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
@@ -453,6 +466,9 @@ def apim_up(version: str = "latest", variant: str = "default", instance: str = "
     conflicts = apim.detect_conflicts(ports, variant, instance)
     downed = []
     if conflicts:
+        blocked = _unresolvable_conflicts(conflicts, f"APIM instance '{instance}'")
+        if blocked:
+            return blocked
         if not down_conflicting:
             suggest = {"down_the_other": {"tool": "apim_up",
                                           "args": {"version": version, "instance": instance, "down_conflicting": True}}}
@@ -1289,6 +1305,9 @@ def am_up(version: str = "latest", instance: str = "default", port: int = 0, fea
     conflict = am.conflict_on(nginx_port, instance)
     downed = []
     if conflict:
+        blocked = _unresolvable_conflicts([conflict], f"AM instance '{instance}'")
+        if blocked:
+            return blocked
         if not down_conflicting:
             suggest = {
                 "different_port": {"tool": "am_up", "args": {"version": version, "instance": instance, "port": nginx_port + 1}},
@@ -1315,6 +1334,9 @@ def am_up(version: str = "latest", instance: str = "default", port: int = 0, fea
         if h and h["project"] != am.project_for(instance):
             feat_conflicts.append(h)
     if feat_conflicts:
+        blocked = _unresolvable_conflicts(feat_conflicts, f"AM instance '{instance}'")
+        if blocked:
+            return blocked
         if not down_conflicting:
             return {"status": "port_conflict", "version": resolved, "instance": instance,
                     "message": (f"feature port(s) {sorted({c['port'] for c in feat_conflicts})} held by "
@@ -1544,6 +1566,9 @@ def gamma_up(version: str = "latest", instance: str = "default", features: list 
     conflicts = gamma.detect_conflicts(ports, instance)
     downed = []
     if conflicts:
+        blocked = _unresolvable_conflicts(conflicts, f"Gamma instance '{instance}'")
+        if blocked:
+            return blocked
         if not down_conflicting:
             suggest = {"down_the_other": {"tool": "gamma_up",
                                           "args": {"version": version, "instance": instance, "down_conflicting": True}}}
@@ -1869,6 +1894,9 @@ def quicksetup_up(name: str, version: str = "latest", pull: bool = True,
     conflicts = quicksetup.detect_conflicts(name, ports)
     downed = []
     if conflicts:
+        blocked = _unresolvable_conflicts(conflicts, f"quick-setup '{name}'")
+        if blocked:
+            return blocked
         if not down_conflicting:
             return {
                 "status": "port_conflict", "name": name, "version": resolved, "ports": ports,
@@ -2161,6 +2189,19 @@ def helm_up(version: str = "latest", instance: str = "default", values_file: str
         if not p.is_file():
             return {"status": "blocked", "message": f"values_file not found: {p}"}
         vf = str(p.resolve())
+    if instance == "default":
+        # Like apim_up: don't pick coexist on the user's behalf. A named instance auto-allocates a band.
+        holders = [h for p in helm.host_ports(0, prod).values() if (h := runner.port_holder(p))]
+        am_arg = ', product="am"' if prod == "am" else ""
+        if holders:
+            return {"status": "port_conflict", "product": prod, "instance": instance,
+                    "message": (f"the canonical {prod.upper()} ports are held by "
+                                f"{sorted({h['project'] for h in holders})} — {prod.upper()} on kind was NOT started. "
+                                "Ask the user: stop that stack (see stop_with), or run alongside as a named "
+                                f"instance, e.g. helm_up(instance='b'{am_arg})."),
+                    "conflicts": holders, "stop_with": sorted({h["stop_with"] for h in holders}),
+                    "suggest": {"run_another_instance": {"tool": "helm_up",
+                                                         "args": {"instance": "b", "product": prod, "version": version}}}}
     offset = helm.allocate_offset(instance, prod)
     if offset is None:
         band = "8092-8094" if prod == "am" else "8082-8085"
@@ -2391,10 +2432,12 @@ def hybrid_up(cloud_gateway: str = "", version: str = "latest", instance: str = 
         if not p.is_file():
             return {"status": "blocked", "message": f"values_file not found: {p}"}
         vf = str(p.resolve())
-    busy = runner.ports_in_use([gateway_port, gateway_port + helm.INTERNAL_PORT_SHIFT])
-    if busy:
-        return {"status": "blocked", "message": f"host port(s) {busy} are in use (a compose or kind stack?). "
-                "Stop it, or pick another gateway_port that is registered as an HTTP domain in Cloud."}
+    holders = [h for p in (gateway_port, gateway_port + helm.INTERNAL_PORT_SHIFT) if (h := runner.port_holder(p))]
+    if holders:
+        return {"status": "blocked", "message": f"host port(s) {[h['port'] for h in holders]} are held by "
+                f"{sorted({h['project'] for h in holders})}. Free them (see stop_with), or pick another "
+                "gateway_port that is registered as an HTTP domain on the Cloud gateway.",
+                "conflicts": holders, "stop_with": sorted({h["stop_with"] for h in holders})}
     rec = helm.launch(instance, resolved, license_path, vf, resume=False, profile="hybrid",
                       gateway_port=gateway_port, token_file=str(tok.resolve()), gamma=gamma)
     return {"status": "starting", "instance": instance, "version": resolved, "cluster": rec.cluster,

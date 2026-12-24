@@ -295,18 +295,9 @@ def service_names(instance: str = "default", features=None) -> list[str]:
 
 # ── port-conflict detection ───────────────────────────────────────────────────
 def project_holding_port(port: int) -> Optional[dict]:
-    ids = subprocess.run(["docker", "ps", "-q", "--filter", f"publish={port}"],
-                         capture_output=True, text=True, timeout=15)
-    for cid in ids.stdout.split():
-        insp = subprocess.run(
-            ["docker", "inspect", "--format",
-             '{{.Name}}\t{{index .Config.Labels "com.docker.compose.project"}}', cid],
-            capture_output=True, text=True, timeout=15)
-        parts = insp.stdout.strip().split("\t")
-        name = parts[0].lstrip("/") if parts else cid
-        project = parts[1] if len(parts) > 1 and parts[1] else "(no compose project)"
-        return {"port": port, "container": name, "project": project}
-    return None
+    """Who holds a host port (compose project, kind cluster, container or process) — see
+    runner.port_holder. Kept as a name for existing callers."""
+    return runner.port_holder(port)
 
 
 def conflict_on(port: int, instance: str = "default") -> Optional[dict]:

@@ -4,6 +4,20 @@ All notable changes to **gravitee-stacker** are documented here. The format is b
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Port conflicts between Docker Compose and kind stacks.** Compose tools saw a kind cluster (or any
+  non-compose holder) only as "(no compose project)", and `down_conflicting=true` then ran a no-op
+  `docker compose down` that reported success — and launched the stack into the occupied port. Now one
+  shared detector (`runner.port_holder`) names the holder — compose project, stacker kind cluster
+  (APIM / AM / the long-lived hybrid gateway), foreign kind cluster, standalone container or non-Docker
+  process — with a `stop_with` hint, and `apim_up` / `am_up` / `gamma_up` / `quicksetup_up` refuse
+  (nothing stopped, nothing started) when a holder isn't a compose stack.
+- **`helm_up()` no longer moves to another port band silently** when its canonical ports are taken: like
+  the compose tools it returns `port_conflict` and lets the user choose (stop the other stack, or a named
+  instance). Named instances still auto-allocate. `hybrid_up` names what holds its ports.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added

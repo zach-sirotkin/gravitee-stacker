@@ -83,7 +83,9 @@ WORKFLOWS = {
                  "wipes it) — hybrid_down needs confirm=True. helm_upgrade re-applies values or changes version on kind. "
                  "apim_latest_version / am_latest_version resolve the newest release.",
     "coexist": "Run several stacks at once: pass instance='<name>' (ports shift +20000/+40000). Ask the user before "
-               "choosing coexist over stopping a conflicting stack — stack_preflight returns that choice.",
+               "choosing coexist over stopping a conflicting stack — stack_preflight returns that choice. Compose and "
+               "kind stacks share host ports; a port_conflict reply names the holder and how to free it (stop_with) — "
+               "down_conflicting only stops compose stacks.",
     "plugins": "apim_plugin_search / _info (built-for version) / _bundled / _add / _remove / _list — add catalog plugins to a running APIM.",
     "config": "apim_config / am_config / gamma_config — see and edit the rendered gravitee_* overrides on a running stack "
               "(compose snapshot written on every up; config_status inventories the files).",
