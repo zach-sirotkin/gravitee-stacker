@@ -58,6 +58,14 @@ Dedicated-gateway workflow verified: created a hybrid gateway in the Cloud conso
 no credential args → Cloud shows it Connected (4.14.16), 14 APIs synced, `/echo/` 200. `gamma=True`
 against a classic control plane: still syncs and routes.
 
+### Fixed
+- **Tools from Homebrew were invisible when the MCP client is a GUI app.** The Claude desktop app starts
+  servers with macOS's minimal PATH (`/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`), so `kind`, `helm`
+  and `terraform` in `/opt/homebrew/bin` looked missing — blocking `helm_*` / `hybrid_*` and the
+  `apim_tf_*` tools (affected since 0.11). Stacker now appends the standard package-manager dirs that
+  exist (Homebrew, MacPorts, Linuxbrew, `~/.local/bin`, `~/bin`) to its own PATH at startup; the
+  user's order is preserved.
+
 ## [0.12.0] — 2026-12-21
 
 ### Added

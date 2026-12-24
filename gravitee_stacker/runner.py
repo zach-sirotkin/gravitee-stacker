@@ -100,6 +100,31 @@ def running_compose_projects() -> set[str]:
     return {ln.strip() for ln in (p.stdout or "").splitlines() if ln.strip()}
 
 
+# GUI-launched MCP servers (e.g. the Claude desktop app) inherit launchd's minimal PATH
+# (/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin), which hides Homebrew on Apple silicon — so
+# kind/helm/terraform looked "missing" there while working from a terminal-launched client.
+# Append the usual package-manager dirs that exist and aren't already on PATH (user order wins).
+_EXTRA_TOOL_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin",
+                    "/opt/local/bin", "/home/linuxbrew/.linuxbrew/bin", "~/.local/bin", "~/bin")
+
+
+def ensure_tool_path() -> list[str]:
+    """Append missing standard tool dirs to os.environ['PATH']; returns what was added."""
+    parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    added = []
+    for d in _EXTRA_TOOL_DIRS:
+        d = os.path.expanduser(d)
+        if d not in parts and os.path.isdir(d):
+            parts.append(d)
+            added.append(d)
+    if added:
+        os.environ["PATH"] = os.pathsep.join(parts)
+    return added
+
+
+ensure_tool_path()
+
+
 def _child_env() -> dict[str, str]:
     """Environment for child processes.
 
