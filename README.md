@@ -43,6 +43,7 @@ side-by-side instances. `debug-logging` is on for every APIM deploy by default (
 
 **Workflows** on a running stack:
 
+- **lifecycle** — apim_down / am_down / gamma_down / quicksetup_down / helm_down stop a stack (data kept; volumes=True wipes it) — hybrid_down needs confirm=True. helm_upgrade re-applies values or changes version on kind. apim_latest_version / am_latest_version resolve the newest release.
 - **coexist** — Run several stacks at once: pass instance='<name>' (ports shift +20000/+40000). Ask the user before choosing coexist over stopping a conflicting stack — stack_preflight returns that choice.
 - **plugins** — apim_plugin_search / _info (built-for version) / _bundled / _add / _remove / _list — add catalog plugins to a running APIM.
 - **config** — apim_config / am_config / gamma_config — see and edit the rendered gravitee_* overrides on a running stack (compose snapshot written on every up; config_status inventories the files).
@@ -645,17 +646,39 @@ file. Two ways to change it safely:
 
 ### Ports
 
-- **Gamma** uses canonical `8082–8086` by default; named instances shift to +20000/+40000.
-  Gamma bundles APIM, so two stacks on the *same* band collide.
-- **APIM, AM & Gamma coexist** via named `instance`s — see [Running multiple stacks](#running-multiple-stacks-at-once-generalized-coexist).
+Canonical host ports; named instances shift by **+20000 / +40000** (feature ports shift with them).
+
+| Stack | Ports |
+|---|---|
+| APIM compose (`apim_up`) | gateway 8082 · management API 8083 · console 8084 · portal 8085 |
+| APIM features | prometheus 9090 · mailpit 8025 · alert-engine 18072 · bridge 18092 |
+| APIM `kafka` variant | Kafka listener 9092, brokers 9091 / 9093–9096 (single instance, no shift) |
+| AM compose (`am_up`) | everything behind nginx on 8086 · mailpit 8029 |
+| Gamma (`gamma_up`) | 8082–8086 (bundles APIM — same band as APIM) · mailpit 8027 |
+| APIM on kind (`helm_up`) | same as APIM compose: 8082–8085 |
+| AM on kind (`helm_up(product="am")`) | gateway 8092 · management API 8093 · console 8094 |
+| Cloud hybrid (`hybrid_up`) | gateway **7082** · internal API 17082 — outside every band above, so it never blocks a repro stack |
+
+- Stacks on the *same* band collide (APIM, Gamma and APIM-on-kind all use 8082–8085) — run them
+  side by side as named `instance`s, see [Running multiple stacks](#running-multiple-stacks-at-once-generalized-coexist).
+- A stopped kind cluster frees its ports; `*_up` resumes it.
 
 Runtime state (up-process metadata + `up.log`, per stack) lives in this project's `.run/`
 (gitignored).
 
 ### Prerequisites
 
-- **Docker Desktop running** (`docker info` must succeed) — that's it. All images are
-  public; a Gravitee license at `~/.gravitee/license.key` is optional (enterprise features).
+- **Docker Desktop running** (`docker info` must succeed) — that's all the Compose stacks need.
+  All images are public; a Gravitee license at `~/.gravitee/license.key` is optional (enterprise
+  features — required for the `kafka` variant, `alert-engine` and `bridge`).
+- **Kubernetes paths** (`helm_*`, `hybrid_*`): `kind`, `helm` and `kubectl` (e.g. `brew install kind
+  helm kubectl`).
+- **Terraform tools** (`apim_tf_*`): `terraform` or OpenTofu.
+- **Cloud hybrid** (`hybrid_*`): your own Gravitee Cloud hybrid gateway's token + license (see
+  [the hybrid section](#kubernetes-next-gen-cloud-hybrid-gateway-on-kind-hybrid_)).
+
+`doctor` checks all of these. Tools installed with Homebrew are found even when the MCP client is
+a GUI app that starts servers with a minimal PATH (e.g. the Claude desktop app).
 
 Each `*_up` checks Docker first and returns a clear message instead of a cryptic
 mid-startup failure.
@@ -729,7 +752,8 @@ Notes:
   the console script runs the source tree in place — after changing the code, just
   restart the session (or toggle the server) to load it.
 - **Paths must be absolute** — MCP clients don't expand `~`/`$HOME`. No env vars are
-  required; every stack needs only Docker.
+  required; the Compose stacks need only Docker (see [Prerequisites](#prerequisites) for the
+  optional Kubernetes / Terraform / Cloud extras).
 - Prefer a PATH-stable install decoupled from the dev venv? `pipx install
   /path/to/gravitee-stacker`, then set `command` to just `gravitee-stacker` (rebuild on
   changes with `pipx reinstall`).
@@ -803,6 +827,22 @@ apim_status  (repeat)                    → overall: healthy  (console http://l
 apim_up(version="4.12.7", recreate=true) → pin a different release + recreate
 apim_list                                → see every running instance
 apim_down(instance="b")                  → tear down one instance (volumes preserved)
+```
+
+Kubernetes (kind + Helm), APIM or AM, with the customer's values:
+```
+helm_up(version="4.12.47", values_file="./customer-values.yaml")  → { status: "starting" }
+helm_wait                                  → healthy (console http://localhost:8084)
+helm_upgrade(values_file="./customer-values.yaml")  → edit values, re-apply, helm_wait
+helm_up(product="am")  /  helm_wait(product="am")   → AM on 8092–8094
+helm_down  (or volumes=True)               → stop (resumable) / delete the cluster
+```
+
+Cloud hybrid gateway (long-lived — not part of "down all stacks"):
+```
+hybrid_up()            → uses the single saved gateway in ~/.gravitee/cloud/, port 7082
+hybrid_wait            → ready + "cloud": "connected"
+hybrid_status          → health + Cloud connection any time
 ```
 
 Kafka variant + features + multiple instances:

@@ -2611,9 +2611,12 @@ def stacker_capabilities(product: str = "") -> dict:
 def doctor() -> dict:
     """Check environment readiness and report what's missing.
 
-    Call this first when setting up. Everything the tool runs — APIM, AM, the public Gamma
-    platform, and quick-setups — needs only Docker (public images). A Gravitee license is
-    optional and only unlocks enterprise features.
+    Call this first when setting up. The Docker Compose stacks (APIM, AM, the public Gamma
+    platform, quick-setups) need only Docker (public images). Optional extras: kind + helm +
+    kubectl for helm_* / hybrid_* (Kubernetes), terraform or OpenTofu for apim_tf_*, and for
+    hybrid_* the user's own Gravitee Cloud gateway token + license. A Gravitee license is optional
+    elsewhere and only unlocks enterprise features. stacker_capabilities lists everything stacker
+    can deploy.
     """
     docker_err = runner.docker_running_error()
     docker_ok = docker_err is None

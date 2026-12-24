@@ -79,6 +79,9 @@ DEPLOYMENT_TYPES = [
 ]
 
 WORKFLOWS = {
+    "lifecycle": "apim_down / am_down / gamma_down / quicksetup_down / helm_down stop a stack (data kept; volumes=True "
+                 "wipes it) — hybrid_down needs confirm=True. helm_upgrade re-applies values or changes version on kind. "
+                 "apim_latest_version / am_latest_version resolve the newest release.",
     "coexist": "Run several stacks at once: pass instance='<name>' (ports shift +20000/+40000). Ask the user before "
                "choosing coexist over stopping a conflicting stack — stack_preflight returns that choice.",
     "plugins": "apim_plugin_search / _info (built-for version) / _bundled / _add / _remove / _list — add catalog plugins to a running APIM.",
@@ -192,6 +195,21 @@ def catalog(product: str = "") -> dict:
     }
 
 
+def tools_not_described(tool_names) -> list[str]:
+    """Tools the instructions never mention, by name or by family shorthand ('apim_plugin_search / _info',
+    '`*_status`'). CI fails on any — a tool a client isn't told about is a tool it won't use."""
+    text = instructions_text()
+    out = []
+    for name in tool_names:
+        prefix, _, suffix = name.rpartition("_")
+        if (re.search(rf"\b{re.escape(name)}\b", text)
+                or re.search(rf"\b{re.escape(prefix)}_\w+ /[^\n]*\b_{re.escape(suffix)}\b", text)
+                or re.search(rf"\*_{re.escape(suffix)}\b", text)):
+            continue
+        out.append(name)
+    return sorted(out)
+
+
 def instructions_text() -> str:
     """Compact capability map sent as the MCP server instructions."""
     lines = ["gravitee-stacker stands up local Gravitee stacks for support repros. Deployment types:"]
@@ -200,7 +218,7 @@ def instructions_text() -> str:
     lines.append("Built-in features (pass in the up tool's `features` list):")
     for prod, feats in built_in_features().items():
         lines.append(f"- {prod}: " + " | ".join(f"{n}: {i['description'].rstrip('.')}" for n, i in feats.items()))
-    lines.append("Also: " + " | ".join(f"{k}: {v.split(' — ')[0]}" for k, v in WORKFLOWS.items()))
+    lines.append("Also: " + " | ".join(f"{k}: {v if k == 'lifecycle' else v.split(' — ')[0]}" for k, v in WORKFLOWS.items()))
     lines.append("Rules:")
     lines += [f"- {r}" for r in RULES]
     lines.append("Call stacker_capabilities for the full catalog, including the user's custom overlays.")

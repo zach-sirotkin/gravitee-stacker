@@ -78,6 +78,8 @@ jobs:
           for t in catalog.DEPLOYMENT_TYPES:
               entry = t["start"].split("(")[0].strip()
               assert entry in tools, f"deployment type {t['id']} starts with unknown tool {entry}"
+          missing = catalog.tools_not_described(tools)
+          assert not missing, f"tools the server instructions never mention: {missing}"
           print("catalog OK")
           PY
           python -m gravitee_stacker.catalog --check-readme

@@ -62,6 +62,9 @@ Dedicated-gateway workflow verified: created a hybrid gateway in the Cloud conso
 no credential args → Cloud shows it Connected (4.14.16), 14 APIs synced, `/echo/` 200. `gamma=True`
 against a classic control plane: still syncs and routes.
 
+### Changed
+- Package metadata lists the author by name only (no email address).
+
 ### Fixed
 - **Tools from Homebrew were invisible when the MCP client is a GUI app.** The Claude desktop app starts
   servers with macOS's minimal PATH (`/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`), so `kind`, `helm`
