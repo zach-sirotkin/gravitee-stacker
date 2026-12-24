@@ -41,6 +41,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and license; nothing is bundled. Gateway + Redis only; `gateway_port` must match an HTTP domain
   registered on the gateway in Cloud. Readiness reports `cloud: connected` from `/_node/health`.
   `gamma=True` targets a Gravitee **Gamma** control plane (sets `gamma.enabled`; 4.12+).
+  **Long-lived and protected:** not part of "down all stacks" — `helm_list` lists hybrid gateways
+  separately (`cloud_hybrid_gateways`), the server instructions say so, and `hybrid_down` needs
+  `confirm=True`. Default `gateway_port` is **9082**, outside every APIM/AM band, so repro stacks never
+  collide with it (register `localhost:9082` on the Cloud gateway).
   Credentials: `cloud_gateway="<name>"` → `~/.gravitee/cloud/<name>.token` + `<name>.license.key`; with
   nothing given and a single saved gateway, it's used automatically; `cloud_token_file=` still works.
 - `config_status` treats running stacker kind clusters as up; `doctor` reports kind/helm/kubectl.

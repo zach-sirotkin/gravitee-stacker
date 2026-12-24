@@ -71,7 +71,8 @@ DEPLOYMENT_TYPES = [
     {
         "id": "nextgen-cloud-hybrid",
         "what": "A Next-Gen Cloud HYBRID gateway on kind, connected to the USER'S OWN Gravitee Cloud.",
-        "use_for": "Cloud-connection issues: token, sync, Cloud reporting. Needs the user's Cloud gateway token + license.",
+        "use_for": "The user's standing Cloud data plane + Cloud-connection issues (token, sync, reporting). Long-lived: "
+                   "not part of 'down all stacks'. Needs the user's Cloud gateway token + license; default port 9082.",
         "start": 'hybrid_up(cloud_gateway="<name>")  →  hybrid_wait',
         "product": "apim",
     },
@@ -96,6 +97,8 @@ RULES = [
     "If something genuinely isn't built in, author a custom overlay in ~/.gravitee/stacker-features/ "
     "(<product>-feature-<name>.yml) and pass its <name> in features — never edit the installed package.",
     "Confirm version (and variant) with the user before launching; don't pick coexist vs. stopping a stack for them.",
+    "The Cloud hybrid gateway (hybrid_*) is LONG-LIVED: 'down all stacks' / 'clean up' never includes it. Stop it "
+    "only when the user explicitly asks, or to free its port for a new hybrid gateway (hybrid_down(confirm=True)).",
 ]
 
 

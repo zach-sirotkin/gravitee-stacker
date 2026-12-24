@@ -2217,13 +2217,21 @@ def helm_status(instance: str = "default", product: str = "apim") -> dict:
 
 @mcp.tool()
 def helm_list() -> dict:
-    """List stacker kind instances (self-hosted APIM / AM from helm_up and Cloud hybrid gateways from
-    hybrid_up), plus any running stacker-* clusters it has no record for."""
+    """List stacker kind instances: self-hosted APIM / AM from helm_up under `instances`, and Cloud
+    hybrid gateways from hybrid_up under `cloud_hybrid_gateways` — those are LONG-LIVED and not
+    part of "down all stacks". Plus any running stacker-* clusters it has no record for."""
     rows = [{"instance": i, **{k: helm.status(i, prof)[k] for k in ("profile", "overall", "version", "cluster", "urls")}}
             for prof in helm.PROFILES for i in helm.known_instances(prof)]
     tracked = {r["cluster"] for r in rows}
     untracked = sorted(helm.running_clusters() - tracked)
-    return {"status": "ok", "count": len(rows), "instances": rows, "untracked_running_clusters": untracked or None}
+    stacks = [r for r in rows if r["profile"] != "hybrid"]
+    hybrids = [r for r in rows if r["profile"] == "hybrid"]
+    return {"status": "ok", "count": len(stacks), "instances": stacks,
+            "cloud_hybrid_gateways": hybrids or None,
+            "note": ("cloud_hybrid_gateways are LONG-LIVED — not part of 'down all stacks'; stop one only when the "
+                     "user explicitly asks or a new hybrid gateway needs its port (hybrid_down(confirm=True)).")
+            if hybrids else None,
+            "untracked_running_clusters": untracked or None}
 
 
 @mcp.tool()
@@ -2313,7 +2321,7 @@ def helm_down(instance: str = "default", volumes: bool = False, product: str = "
 # ── Next-Gen Cloud HYBRID gateway on kind (hybrid_*) ──────────────────────────
 @mcp.tool()
 def hybrid_up(cloud_gateway: str = "", version: str = "latest", instance: str = "default",
-              gateway_port: int = 8082, license: str = "", values_file: str = "",
+              gateway_port: int = 9082, license: str = "", values_file: str = "",
               gamma: bool = False, cloud_token_file: str = "") -> dict:
     """Run a NEXT-GEN CLOUD HYBRID GATEWAY on a local kind cluster, connected to YOUR Gravitee Cloud.
 
@@ -2330,7 +2338,11 @@ def hybrid_up(cloud_gateway: str = "", version: str = "latest", instance: str = 
     subscriptions sync from Cloud and analytics report to Cloud. The token goes from your file straight
     into a Kubernetes Secret and is never written elsewhere or printed.
 
-    `gateway_port` MUST match an HTTP domain registered on that gateway in Cloud (e.g. localhost:8082):
+    LONG-LIVED: the hybrid gateway is the user's standing connection to Cloud, not a disposable repro
+    stack — it is NOT part of "down all stacks" (hybrid_down refuses without confirm=True). Default
+    port 9082 sits outside every stacker band, so APIM/AM stacks never collide with it.
+
+    `gateway_port` MUST match an HTTP domain registered on that gateway in Cloud (e.g. localhost:9082):
     the gateway rejects any other Host with "No context-path matches the request URI". Use the same
     `version` as your Cloud control plane. The gateway's internal API is on gateway_port + 10000.
 
@@ -2459,9 +2471,19 @@ def hybrid_logs(component: str = "gateway", instance: str = "default", lines: in
 
 
 @mcp.tool()
-def hybrid_down(instance: str = "default", volumes: bool = False) -> dict:
+def hybrid_down(instance: str = "default", volumes: bool = False, confirm: bool = False) -> dict:
     """Stop the Cloud hybrid gateway's kind cluster (resumable), or volumes=True to delete it. The
-    gateway entry in Gravitee Cloud is untouched (it just shows disconnected)."""
+    gateway entry in Gravitee Cloud is untouched (it just shows disconnected).
+
+    The hybrid gateway is LONG-LIVED and is NOT part of "down all stacks" / "clean up my stacks".
+    Only stop it when the user explicitly asks for the hybrid gateway to go down, or when a NEW
+    hybrid gateway needs its port — then pass confirm=True. Without confirm=True this refuses.
+    """
+    if not confirm:
+        return {"status": "needs_confirmation", "instance": instance,
+                "message": "The Cloud hybrid gateway is long-lived and is not part of 'down all stacks'. Leave it "
+                           "running unless the user explicitly asked to stop the hybrid gateway, or a new hybrid "
+                           "gateway needs its port — then call hybrid_down(confirm=True)."}
     node, rec = helm.node_state(instance, "hybrid"), helm.load(instance, "hybrid")
     if node == "absent":
         if rec:
